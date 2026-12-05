@@ -234,20 +234,24 @@ def write_tables():
         "ggnn": [(f"max_iterations=400; tau_query={q}", str(q)) for q in (0.3, 0.64, 0.8, 1.0)],
     }
     learned = []
-    for method in names:
+    table_names = {**names, "fgc_axis": "Axis control"}
+    for method, label in table_names.items():
         for index, (setting, setting_label) in enumerate(settings.get(method, [("", "---")])):
             cells = [all_rows[p, layer, method, setting] for p, layer in ordered]
             timings = [f'{float(r["total_ms"]):,.3f}' for r in cells]
-            learned.append([names[method] if index == 0 else "", setting_label, *timings])
+            learned.append([label if index == 0 else "", setting_label, *timings])
     latex_rows("learned-table.tex", learned)
 
-    peak = {(r["backend"], int(r["pileup"]), r["mode"]): int(r["peak_bytes"])
-            for r in read("gravnet-memory")}
-    latex_rows("memory-table.tex", [
-        [label, *(f"{peak[backend, p, mode] / 2**30:.3f}"
-                   for p in (40, 200) for mode in ("forward", "training"))]
-        for backend, label in names.items()
-    ])
+    memory = {(r["backend"], int(r["pileup"]), r["mode"]): r
+              for r in read("gravnet-memory")}
+    memory_rows = []
+    for backend, label in table_names.items():
+        cells = [memory[backend, p, mode]
+                 for p in (40, 200) for mode in ("forward", "training")]
+        values = [f'{int(r["peak_bytes"]) / 2**30:.3f} ({int(r["peak_delta_bytes"]) / 2**20:,.0f})'
+                  for r in cells]
+        memory_rows.append([label, *values])
+    latex_rows("memory-table.tex", memory_rows)
 
 
 if __name__ == "__main__":

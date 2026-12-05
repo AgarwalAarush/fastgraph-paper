@@ -911,12 +911,12 @@ finite, nonzero gradients in the learned-coordinate transformations. Strict
 match efficiency agreed at all pileup levels (109--116 selected particles per
 level); at PU200, both matched 75 of 110 particles (68.2\%), and their median
 purities differed by less than 0.01 percentage point. Sampled memory increases
-above baseline differed by at most 2\,MiB.
+above baseline differed by at most 2\,MiB (Table~\ref{tab:gravnet-memory}).
 
 FastGraph evaluated fewer candidate distances in seven of eight instrumented
 layer/event pairs (Figure~\ref{fig:learned-pruning}). At PU200 layer 4, it
 evaluated 10.2\% more candidates but visited 13.2\% fewer bins, while latency
-fell from 126.853 to 77.207\,ms in a separate timing run. Candidate counts
+fell from 126.853 to 77.207\,ms in a separate timing run (Table~\ref{tab:learned-build-query}). Candidate counts
 alone therefore do not explain latency. Across ten captured events, the first
 three principal components retained median variance fractions of 99.75\%,
 94.41\%, 99.80\%, and 91.74\% in layers 1--4, motivating a closer examination
@@ -1183,7 +1183,7 @@ Despite the latency differences, sampled device-wide peaks were similar within
 GravNet. At PU200, FastGraph peaked at 6.467\,GiB for a forward pass and
 18.285\,GiB for a training step, within 3\% of the other backends
 (Table~\ref{tab:gravnet-memory}). The largest difference occurred for FAISS at
-PU40 (4.455\,GiB versus 2.95--3.03\,GiB for the other backends), with fresh
+PU40 (4.455\,GiB versus 2.98--3.03\,GiB for FastGraph, cuVS, CAGRA, and GGNN), with fresh
 scratch resources active.
 
 In the standalone $N{=}5$\,M, $d{=}3$, $K{=}40$ benchmark, FastGraph retained
@@ -1422,15 +1422,11 @@ for the content of the published article.\par
 
 \subsection{Full-model time and memory}
 
-Each cell uses eight timed forwards or two training steps. Layer
-audits compare 33 sampled queries with direct FP64 distances to all
-candidates. NVML peaks use separate runs with 2\,ms requested polling.
-The aggregate data include pre-call baselines.
-
 \begin{table}[H]
 \centering
-\caption{Median model times and minimum sampled layer recall. Stars mark CAGRA
-measurements from the follow-up allocation.}
+\caption{Median time over eight forwards or two training steps. Minimum recall is over
+warmup layer audits of 33 queries ($K{=}40$, including self) against FP64 distances.
+Starred CAGRA timings come from a second A100 node after the first run timed out.}
 \label{tab:gravnet-backends}
 \small
 \setlength{\tabcolsep}{3.7pt}
@@ -1446,8 +1442,8 @@ Backend & PU40 & PU80 & PU120 & PU160 & PU200 & PU40 & PU200 & (\%) \\
 
 \begin{table}[H]
 \centering
-\caption{Absolute device-wide NVML memory peaks (GiB)
-for representative model forwards and training steps.}
+\caption{Device-wide peak memory in GiB (increase over the pre-call baseline in MiB).
+Each cell covers one forward or training step, sampled with NVML at a requested 2\,ms interval.}
 \label{tab:gravnet-memory}
 \small
 \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
@@ -1462,7 +1458,7 @@ Backend & Forward & Step & Forward & Step \\
 
 \subsection{Search on fixed learned coordinates}
 
-PU40 and PU200 contain 94,933 and 290,585 hits. Each configuration
+The captured PU40 and PU200 events contain 94,933 and 290,585 hits, respectively. Each configuration
 uses three repeats and 129 sampled FP64-reference queries. CAGRA varies
 \texttt{itopk\_size}. GGNN varies $\tau_{\rm query}$ with a 400-iteration
 limit. GGNN recall was 99.981\%, 100\%, 99.205\%, and 99.903\% in column
@@ -1492,14 +1488,12 @@ Backend & Setting & Layer 1 & Layer 4 & Layer 1 & Layer 4 \\
 
 \subsection{Paired model timings}
 
-Each pileup level uses 99 matched forwards and eight matched training
-steps. Table~\ref{tab:gravnet-paired} and Figure~\ref{fig:gravnet-paired}
-summarize per-event reductions $100(1-t_{\rm FG}/t_{\rm Axis})$ by their
-median and first and third quartiles.
+At each pileup level we paired 99 forwards and eight training steps by event.
+The reduction for each pair is $100(1-t_{\rm FG}/t_{\rm Axis})$.
 
 \begin{table}[H]
 \centering
-\caption{Median wall times (ms) and paired latency reductions (\%).}
+\caption{Median wall times (ms) and median per-event latency reductions (\%). Brackets give the first and third quartiles of the reductions.}
 \label{tab:gravnet-paired}
 \small
 \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
@@ -1522,10 +1516,9 @@ Error bars span the first to third quartiles.}
 
 \subsection{Candidate checks by layer}
 
-The comparison uses the same learned tensor in each pair and omits the
-query itself from the count. Across ten captured events, the median
-fractions of variance retained by three principal components were
-99.75\%, 94.41\%, 99.80\%, and 91.74\% in layers 1--4.
+Both methods search the same tensor and count full-dimensional distance evaluations,
+excluding self. Across ten events, three principal components retained median variance
+fractions of 99.75\%, 94.41\%, 99.80\%, and 91.74\% in layers 1--4.
 
 \begin{figure}[H]
 \centering
