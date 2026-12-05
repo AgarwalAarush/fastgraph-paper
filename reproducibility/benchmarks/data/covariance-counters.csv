@@ -1,0 +1,9 @@
+distribution,seed,backend,queries,candidate_checks,visited_bins,isolated_pca_fit_ms,case_id,source_file
+anisotropic_0.50,42,fgc_axis,1000000,263335049851,501268566,,283be5fd1d3c78ce3ce37db5,a100-reverse-64808/diagnostics.json
+anisotropic_0.50,42,fgc_pca,1000000,208191419898,328852966,3.024354577064514,283be5fd1d3c78ce3ce37db5,a100-reverse-64808/diagnostics.json
+anisotropic_0.90,42,fgc_axis,1000000,211025498716,158586685,,d53200b77404f1e467096ee0,a100-cov90-counter-20261205/diagnostics-cov90-20261205.json
+anisotropic_0.90,42,fgc_pca,1000000,74513823647,110407938,7.19180703163147,d53200b77404f1e467096ee0,a100-cov90-counter-20261205/diagnostics-cov90-20261205.json
+anisotropic_0.99,42,fgc_axis,1000000,95597829431,38987079,,fcb02a3b222c9d992107a59f,a100-complement-20261110/diagnostics.json
+anisotropic_0.99,42,fgc_pca,1000000,23490101764,29775389,2.928107976913452,fcb02a3b222c9d992107a59f,a100-complement-20261110/diagnostics.json
+gaussian,42,fgc_axis,1000000,273727762967,502942005,,56784efbfcf952684445bdfb,a100-complement-20261110/diagnostics.json
+gaussian,42,fgc_pca,1000000,268810954696,531596285,3.319365903735161,56784efbfcf952684445bdfb,a100-complement-20261110/diagnostics.json

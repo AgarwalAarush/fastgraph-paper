@@ -10,7 +10,7 @@ The later experiments use the source pins recorded with their results.
 ## GravNet and detector benchmarks
 
 The [benchmark directory](reproducibility/benchmarks/README.md) contains the
-aggregate CSVs and a Python command that regenerates five figures and four
+aggregate CSVs and the Python commands that regenerate six figures and four
 appendix tables. The supplied figures and tables suffice to compile the paper.
 
 ## Supplementary validation
@@ -37,19 +37,22 @@ datasets. One-input controls have no across-input CI. See the packet's
 
 ## Regenerate the historical figures with repository access
 
-1. With approved access, clone `fgc-performance` and enter `reproduction/`.
-2. Verify `results/CHECKSUMS.sha256` with `sha256sum -c` from `results/`.
-3. Run `python plots/make_paper_plots.py` to regenerate the figure set from
-   the canonical CSVs.
-4. Compare or copy the generated figures into this repository's `media/`, then
-   build `Paper.tex` with `latexmk`.
+Check out `pca-fgc-paper-v1.3.4` in the access-controlled `fgc-performance`
+repository. From its `reproduction/results/` directory, run
+`shasum -a 256 -c CHECKSUMS.sha256` to verify the input CSVs. Then run the
+following from the manuscript root with Python 3.11+ and Matplotlib 3.11.2.
+Set the results path to the location of your tagged checkout.
 
-For the two Appendix C figures in this edition, run
-`python reproducibility/benchmarks/make_historical_sweeps.py /path/to/fgc-performance/reproduction/results`
-from this manuscript's root using Python 3.11+ and Matplotlib 3.11.2.
-The script reads the five matched-input CSVs at the historical tag.
+```sh
+results=/path/to/fgc-performance/reproduction/results
+python reproducibility/benchmarks/make_historical_figures.py "$results"
+python reproducibility/benchmarks/make_historical_sweeps.py "$results"
+```
 
-Regenerating these figures requires only the saved results and plotting code.
+The first script renders the four historical main-text figures. The second
+renders both Appendix C figures. The original artwork can be regenerated with
+`reproduction/plots/make_paper_plots.py` in the historical checkout.
+
 The historical FP32 check is in `reproduction/verification/pca_correctness.py` in the same tagged harness.
 
 ## Re-run The HGCAL Campaign

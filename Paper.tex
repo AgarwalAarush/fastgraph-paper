@@ -377,8 +377,7 @@ space determines when the search can terminate.
 Throughout this section, $N$ denotes the number of points, $d$ the input
 dimensionality, and $K$ the requested neighborhood size, including the query
 itself. For a supported maximum binning dimension $k_{\max}$, the effective
-binning dimension is $k = \min(d, k_{\max})$. Some archived plot images use
-lowercase $k$ for the neighborhood size labeled $K$ in their captions.
+binning dimension is $k = \min(d, k_{\max})$.
 
 \subsection{Phase 1: Subspace estimation}
 \label{sec:phase1}
@@ -1019,7 +1018,7 @@ libraries peaked at $d{=}8$ for each tested neighbor count (\ref{app:historical-
 \centering
   \begin{minipage}[c]{0.56\textwidth}
   \centering
-  \includegraphics[width=\linewidth]{gpu_fgc_dimensional_scaling_5M_k40_all_algorithms.pdf}
+  \includegraphics[width=\linewidth]{benchmarks/historical-dimensions.pdf}
   \end{minipage}
   \hfill
   \begin{minipage}[c]{0.42\textwidth}
@@ -1044,15 +1043,11 @@ libraries peaked at $d{=}8$ for each tested neighbor count (\ref{app:historical-
   \bottomrule
   \end{tabular}
   \end{minipage}
-  \caption{Historical single-segment detector-feature stress test at
-  $N{=}5$\,M, $K{=}40$.
-  The left panel shows build-plus-query wall time by dimension.
-  FastGraph is the fastest of the tested dimension-general exact methods
-  across $d{=}2$--$10$. The right panel divides each backend's time by
-  the FastGraph time at the same operating point.
-  FAISS and cuVS BF are exact. CAGRA-nnd and GGNN are approximate
-  baselines. Recall was not measured for these timed configurations;
-  Section~\ref{sec:recall} reports a separate diagnostic experiment.}
+  \caption{Build-plus-query time on the five-million-point detector input at $K{=}40$.
+  Points show medians and bars span the interquartile range over seven repetitions
+  (three for CAGRA). The table gives each backend's time divided by FastGraph's;
+  the final row is the geometric mean across dimensions. Recall was unmeasured
+  for CAGRA and GGNN in this sweep.}
   \label{fig:headline_dim}
 \end{figure}
 
@@ -1121,10 +1116,11 @@ concentrated, FastGraph evaluates fewer candidate distances: 26.88\% of
 eligible non-self pairs on isotropic input, 7.45\% at 90\% concentration, and
 2.35\% at 99\% concentration (21.10\% and 9.56\% for axis-aligned binning at
 90\% and 99\%). Mean visited bins per query fell from about 532 to 110 and 30,
-respectively, while PCA fitting took approximately 3\,ms in the isolated
-diagnostics. These observations support a pruning-based interpretation; the
-instrumented and isolated-stage timings are separate from the clean latency
-measurements and do not constitute a wall-time decomposition.
+respectively. Isolated PCA fits took 3.32\,ms on isotropic input and 2.93\,ms
+at 99\% concentration. The 90\% counter run used a 50\% GPU allocation under NVIDIA MPS.
+A repeat of the 99\% control on that allocation reproduced the original
+candidate and bin counts for both methods. These counters measure search work
+independently of the clean latency runs.
 
 A separate, earlier fixed-seed isotropic Gaussian sweep examines dimensional
 scaling without imposed anisotropy (Figure~\ref{fig:synth_summary} and
@@ -1137,10 +1133,11 @@ experiment.
 
 \begin{figure}[!htbp]
 \centering
-  \includegraphics[width=0.88\textwidth]{synth_summary_gpu.pdf}
-  \caption{Fixed-seed isotropic Gaussian benchmarks. The upper panel
-  varies dimension at $N{=}1$\,M, $K{=}40$. The lower panels vary input
-  size at $d{=}3$ and $d{=}8$, with $K{=}40$.}
+  \includegraphics[width=\linewidth]{benchmarks/historical-synthetic.pdf}
+  \caption{Fixed-seed isotropic Gaussian inputs at $K{=}40$. Each panel shows
+  the median and interquartile range of its own three timing repetitions.
+  The dimension sweep uses one million points. The size sweeps use $d{=}3$ and $8$.
+  FAISS timing excludes index construction. Approximate-backend recall was unmeasured.}
   \label{fig:synth_summary}
 \end{figure}
 
@@ -1149,8 +1146,8 @@ experiment.
 \caption{FastGraph speedup over GPU baselines on synthetic Gaussian
 $\mathcal{N}(0,I_d)$ data at $N{=}10^6$, $K{=}40$. Each entry
 divides a baseline's median time by FastGraph's median time over
-three repetitions on the fixed-seed input. cuVS overtakes FastGraph
-at $d{=}7$ in this comparison.}
+the three dimension-sweep repetitions in Figure~\ref{fig:synth_summary}.
+FAISS timing excludes index construction. CAGRA recall was unmeasured.}
 \label{tab:synth-dim}
 \begin{tabular}{lrrr}
 \toprule
@@ -1200,8 +1197,8 @@ state and may miss brief allocations.
 
 \begin{figure}[!htbp]
 \centering
-  \includegraphics[width=0.95\textwidth]{memory_footprint.pdf}
-  \caption{Post-call GPU memory at $d{=}3$, $K{=}40$. Each value is
+  \includegraphics[width=0.95\textwidth]{benchmarks/historical-memory.pdf}
+  \caption{Post-call GPU memory increase at $d{=}3$, $K{=}40$ (one run per point). Each value is
   the change in device-wide NVML used memory between a pre-call baseline
   and a synchronized post-call sample while the caller still holds the
   backend's outputs. Values include live outputs plus allocator and index
@@ -1223,11 +1220,12 @@ Section~\ref{sec:event-local-setup}, Figure~\ref{fig:clover_d3}).
 
 \begin{figure}[!htbp]
 \centering
-  \includegraphics[width=0.9\textwidth]{clover_headtohead_d3.pdf}
+  \includegraphics[width=\linewidth]{benchmarks/historical-clover.pdf}
   \caption{FastGraph and CLOVER at $d{=}3$, $K{=}40$ on the first
   three stored detector features (energy, pseudorapidity, and track
   indicator, left), a synthetic Gaussian $\mathcal{N}(0,I_3)$
-  (center), and a uniform cube $[0,1]^3$ (right).}
+  (center), and a uniform cube $[0,1]^3$ (right). Each CLOVER point is one timing.
+  FastGraph points and bars show the median and interquartile range of three timings.}
   \label{fig:clover_d3}
 \end{figure}
 
@@ -1538,7 +1536,8 @@ fractions of 99.75\%, 94.41\%, 99.80\%, and 91.74\% in layers 1--4.
 At $K{=}40$, FastGraph gained more over cuVS and FAISS at $d{=}8$ than at
 $d{=}3$ at all five input sizes. At 100,000 points and $d{=}3$, both libraries
 were faster than FastGraph. At one million points the speedup over each library
-peaked at $d{=}8$ for all three neighbor counts and then declined.
+peaked at $d{=}8$ for all three neighbor counts and then declined. Both figures
+use seven repetitions per point for FastGraph, cuVS, FAISS, and GGNN, and three for CAGRA.
 
 \begin{figure}[H]
 \centering

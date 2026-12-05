@@ -5,6 +5,7 @@ the [paper](../../Paper.pdf). The CSV files are in [data/](data/).
 
 | Aggregate input | Source and measurement |
 | --- | --- |
+| `covariance-counters.csv` | Seed-42 candidate and bin counts for the four covariance controls, with Falcon case IDs and source filenames. |
 | `detector-scaling.csv` | Terminal event-preserving A100 return `a100-real-events-handoff-69437`, frozen plan `4afe1815b700e949ec2c09c0cb43172d953b1bd20764150910ed06b37b362de8`. Paired K=40 cohort ratios and conditional log-ratio intervals. Only the quality-matched axis FGC rows enter the plot. |
 | `gravnet-paired.csv` | Job 70192. Per-pileup medians from 99 timed forwards and eight timed training steps. Reconstruction and audit summaries are separate columns. |
 | `gravnet-paired-effects.csv` | Job 70192. Matched-event latency reductions computed before aggregation, with the number of faster PCA events and median and inclusive quartiles per pileup and stage. |
@@ -122,11 +123,11 @@ From the repository root, run the following with Python and Matplotlib 3.11.2.
 
 ```sh
 python reproducibility/benchmarks/make_figures.py
+python reproducibility/benchmarks/make_covariance_figure.py
 tectonic Paper.tex
 ```
 
-The script writes five vector figures to [media/benchmarks/](../../media/benchmarks/)
-and four LaTeX tables to this directory. The covariance-control figure is supplied
-as a PDF alongside them. Its underlying seed-level comparisons are in the
-[validation data](../validation/paired-exact-comparisons.csv). For the historical
-figures and access to raw inputs, see the [reproducibility guide](../../REPRODUCIBILITY.md).
+These commands regenerate six figures in [media/benchmarks/](../../media/benchmarks/)
+and four appendix tables. The covariance plot uses [paired timing ratios](../validation/seed-uncertainty.csv)
+and [instrumented counts](data/covariance-counters.csv). The six historical figures
+use the tagged companion CSVs and separate [regeneration commands](../../REPRODUCIBILITY.md).

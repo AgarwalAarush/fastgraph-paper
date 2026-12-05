@@ -20,8 +20,8 @@ styles = {
     "fgc_pca": ("#0072B2", "^", "-"),
     "cuvs_bf": ("#00866A", "v", "-."),
     "faiss": ("#A4498C", "D", "--"),
-    "cagra_nnd": ("#B34700", "P", "-"),
-    "ggnn": ("#6653A5", "X", ":"),
+    "cagra_nnd": ("#B34700", "P", (0, (5, 2))),
+    "ggnn": ("#626262", "X", ":"),
 }
 pileups = (40, 80, 120, 160, 200)
 
@@ -60,7 +60,7 @@ def save(figure, name):
 
 def line(axis, x, y, series, label):
     color, marker, linestyle = styles[series]
-    return axis.plot(x, y, color=color, marker=marker, linestyle=linestyle, label=label)[0]
+    return axis.plot(x, y, color=color, marker=marker, linestyle=linestyle, linewidth=1.7 if series == "fgc_pca" else 1.1, label=label)[0]
 
 
 def change(before, after):
@@ -71,15 +71,15 @@ def plot_model_gain():
     rows = {(int(r["pileup"]), r["mode"]): r for r in read("gravnet-paired-effects")}
     fig, ax = plt.subplots(figsize=(5.4, 2.1))
     fig.subplots_adjust(left=0.16, right=0.985, top=0.83, bottom=0.2)
-    for mode, style, label in (("timing", "fgc_pca", "Full forward"),
-                               ("training", "cagra_nnd", "Training step")):
+    for mode, label, marker, color in (("timing", "Full forward", "o", "#262626"),
+                                       ("training", "Training step", "s", "#686868")):
         cells = [rows[p, mode] for p in pileups]
         centers = [float(r["median_reduction_pct"]) for r in cells]
         lower = [v - float(r["q1_reduction_pct"]) for v, r in zip(centers, cells)]
         upper = [float(r["q3_reduction_pct"]) - v for v, r in zip(centers, cells)]
-        color, marker, _ = styles[style]
         ax.errorbar(pileups, centers, yerr=(lower, upper), color=color, marker=marker,
                     linestyle="-" if mode == "timing" else "--", capsize=2,
+                    markerfacecolor=color if mode == "timing" else "white",
                     elinewidth=0.8, label=label)
     ax.set(xlabel="Pileup", xticks=pileups, ylabel="Paired latency reduction (%)",
            xlim=(31, 209), ylim=(0, 25), yticks=[0, 5, 10, 15, 20, 25])
@@ -96,8 +96,8 @@ def plot_detector_scaling():
     fig.subplots_adjust(left=0.13, right=0.99, top=0.76, bottom=0.21, wspace=0.17)
     for dimension, ax in zip((4, 8, 10), axes):
         for transform, color, marker, style, offset in (
-            ("raw", "#0072B2", "o", "-", -0.055),
-            ("standardized", "#B34700", "s", "--", 0.055),
+            ("raw", "#262626", "o", "-", -0.055),
+            ("standardized", "#686868", "s", "--", 0.055),
         ):
             cells = [rows[dimension, transform, n] for n in events]
             centers = [float(r["geometric_mean_ratio"]) for r in cells]
@@ -105,6 +105,7 @@ def plot_detector_scaling():
             high = [float(r["exploratory_ci95_high"]) - y for y, r in zip(centers, cells)]
             ax.errorbar([i + offset for i in range(3)], centers, yerr=(low, high),
                         color=color, marker=marker, linestyle=style, capsize=2.0,
+                        markerfacecolor=color if transform == "raw" else "white",
                         elinewidth=0.8, label=transform.capitalize(), zorder=3)
         ax.set(xlim=(-0.28, 2.28), xticks=range(3), xticklabels=events,
                yscale="log", ylim=(0.13, 140), title=rf"$d={dimension}$")
@@ -154,10 +155,9 @@ def plot_learned():
     for y, row in enumerate(fastest):
         color, marker, _ = styles[row["backend"]]
         latency = float(row["total_ms"])
-        ax.hlines(y, 45, latency, color=color, linewidth=0.8, alpha=0.6)
         ax.plot(latency, y, color=color, marker=marker, linestyle="none")
         recall = float(row["distance_recall"])
-        ax.text(1.04, y, "100%" if recall == 1 else f"{recall:.3%}",
+        ax.text(1.04, y, f"{recall:.3%}",
                 transform=ax.get_yaxis_transform(), va="center", fontsize=9)
     ax.text(1.04, 1.025, "Recall", transform=ax.transAxes, fontsize=9)
     ax.set(yticks=range(len(fastest)), yticklabels=[names[r["backend"]] for r in fastest],
@@ -175,7 +175,7 @@ def plot_pruning():
     layers = range(1, 5)
     fig, ax = plt.subplots(figsize=(5.4, 2.1))
     fig.subplots_adjust(left=0.16, right=0.985, top=0.83, bottom=0.2)
-    for pileup, color, hatch, offset in ((40, "#0072B2", "", -0.16), (200, "#B34700", "////", 0.16)):
+    for pileup, color, hatch, offset in ((40, "#555555", "", -0.16), (200, "#EEEEEE", "////", 0.16)):
         ratio = [change(*(float(rows[pileup, layer, backend]["candidates_per_query"])
                           for backend in ("fgc_axis", "fgc_pca"))) for layer in layers]
         ax.bar([layer + offset for layer in layers], ratio, width=0.27,
@@ -183,7 +183,7 @@ def plot_pruning():
                linewidth=0.55, label=f"PU{pileup}")
     ax.axhline(0, color="#555555", linewidth=0.7)
     ax.set(xticks=list(layers), xlabel="GravNet layer", ylabel="Candidate checks / query\nchange vs. Axis (%)",
-           xlim=(0.6, 4.4), ylim=(-44, 15), yticks=[-40, -20, 0, 10])
+           xlim=(0.6, 4.4), ylim=(-44, 15), yticks=[-40, -30, -20, -10, 0, 10])
     ax.grid(axis="y")
     ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.01), ncols=2)
     save(fig, "gravnet-pruning")
