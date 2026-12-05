@@ -44,7 +44,13 @@ datasets. One-input controls have no across-input CI. See the packet's
 4. Compare or copy the generated figures into this repository's `media/`, then
    build `Paper.tex` with `latexmk`.
 
+For the two Appendix C figures in this edition, run
+`python reproducibility/benchmarks/make_historical_sweeps.py /path/to/fgc-performance/reproduction/results`
+from this manuscript's root using Python 3.11+ and Matplotlib 3.11.2.
+The script reads the five matched-input CSVs at the historical tag.
+
 Regenerating these figures requires only the saved results and plotting code.
+The historical FP32 check is in `reproduction/verification/pca_correctness.py` in the same tagged harness.
 
 ## Re-run The HGCAL Campaign
 

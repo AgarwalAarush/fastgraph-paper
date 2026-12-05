@@ -1012,8 +1012,8 @@ faster at $d{=}2$--$6$ but slower at $d{=}7$--$10$. Recall was not measured for
 these timed configurations, so the approximate-backend ratios are not
 matched-quality comparisons. Increasing $d$ also adds a specific feature and
 scale; Section~\ref{sec:synthetic} examines covariance and dimension under
-controlled inputs. Size and neighbor-count sweeps show the same qualitative
-pattern (\ref{app:historical-sweeps}).
+controlled inputs. At one million points the speedup over both brute-force
+libraries peaked at $d{=}8$ for each tested neighbor count (\ref{app:historical-sweeps}).
 
 \begin{figure}[!htbp]
 \centering
@@ -1535,37 +1535,26 @@ fractions of 99.75\%, 94.41\%, 99.80\%, and 91.74\% in layers 1--4.
 \captionsetup{skip=3pt}
 \renewcommand{\arraystretch}{0.90}
 
-Figure~\ref{fig:size_scaling} reports dataset-size scaling at fixed $K{=}40$ for
-$d{=}3$ and $d{=}8$ on the common five-point \texttt{mps:100} grid, and
-Figure~\ref{fig:k_comparison} reports the dimensional sweep at $N{=}1$\,M for
-$K\in\{10,40,100\}$. Both repeat the pattern of Section~\ref{sec:headline}: the
-gap over brute force is larger at $d{=}8$ than at $d{=}3$ and widens with
-dimension at every neighbor count. Recall was not measured for these timings.
+At $K{=}40$, FastGraph gained more over cuVS and FAISS at $d{=}8$ than at
+$d{=}3$ at all five input sizes. At 100,000 points and $d{=}3$, both libraries
+were faster than FastGraph. At one million points the speedup over each library
+peaked at $d{=}8$ for all three neighbor counts and then declined.
 
 \begin{figure}[H]
 \centering
-  \begin{minipage}{0.44\textwidth}
-  \centering
-  \includegraphics[width=\linewidth]{gpu_fgc_speedup_d3_all_algorithms.pdf}
-  \end{minipage}
-  \hfill
-  \begin{minipage}{0.44\textwidth}
-  \centering
-  \includegraphics[width=\linewidth]{gpu_fgc_speedup_d8_gpu.pdf}
-  \end{minipage}
-  \caption{Build-plus-query wall time on the historical detector input
-  at $K{=}40$ for $d{=}3$ (left) and $d{=}8$ (right). Recall was
-  unmeasured for these timings.}
-  \label{fig:size_scaling}
+\includegraphics[width=\linewidth]{benchmarks/historical-size.pdf}
+\caption{Median build-plus-query time at $K{=}40$ on two historical detector-feature
+prefixes. Error bars span the interquartile range. Recall was unmeasured.}
+\label{fig:size_scaling}
 \end{figure}
 
 \begin{figure}[H]
 \centering
-  \includegraphics[width=0.79\textwidth]{gpu_fgc_k_comparison_1M_d2-10_all_algorithms.pdf}
-  \caption{Build-plus-query wall time at $N{=}1$\,M for
-  $K\in\{10,40,100\}$ across the historical detector-feature prefixes.
-  Recall was unmeasured for these timings.}
-  \label{fig:k_comparison}
+\includegraphics[width=\linewidth]{benchmarks/historical-neighbors.pdf}
+\caption{Median build-plus-query time at one million points for three neighbor counts.
+Each increment in $d$ adds the next stored detector feature. Error bars span
+the interquartile range. Recall was unmeasured.}
+\label{fig:k_comparison}
 \end{figure}
 
 \vspace{-4pt}
@@ -1576,19 +1565,17 @@ dimension at every neighbor count. Recall was not measured for these timings.
 
 \begin{table}[H]
 \centering
-\caption{Supplementary covariance controls at $N{=}10^6$, $K{=}40$ (backing
-Figure~\ref{fig:covariance-controls}, plus the isotropic $d{=}10$ control).
-Times summarize the median repeated time across three data seeds. Speedup
-is the geometric mean of the paired cuVS/FastGraph median-time ratios.
-Exploratory pointwise 95\% intervals apply a Student-$t$ interval to the
-three log ratios; they assume independent, approximately normal seed log
-ratios. With three seeds that assumption is weakly tested. These intervals
-do not cover systematic errors or generalization to other workloads.}
+\caption{Covariance controls with three independent seeds at $N{=}10^6$, $K{=}40$.
+FastGraph time is the median of the three per-seed median times. Speedup is the
+geometric mean of the paired cuVS/FastGraph time ratios. Exploratory pointwise
+95\% intervals use a Student-$t$ interval on the three log ratios and assume
+approximate normality. The 50\% control in Figure~\ref{fig:covariance-controls}
+had one seed.}
 \label{tab:covariance-controls}
 \small
 \begin{tabular}{lrrrr}
 \toprule
-Input & $d$ & Time (s) & Speedup & 95\% interval \\
+Input & $d$ & FastGraph (s) & Speedup & 95\% interval \\
 \midrule
 99\% top-three variance & 8 & 0.300 & 22.21 & 20.89--23.61 \\
 90\% top-three variance & 8 & 1.383 & 4.82 & 4.63--5.02 \\
@@ -1599,15 +1586,15 @@ Isotropic Gaussian & 10 & 12.389 & 0.53 & 0.53--0.54 \\
 \end{table}
 
 \vspace{-4pt}
-\section{Recall test tolerances}
+\section{Numerical test tolerances}
 \label{app:recall-tolerances}
 
-The dedicated FastGraph tests compare each query's sorted distance multiset with
-an element-wise FP32 brute-force reference. Returned versus recomputed squared
-distances use \texttt{atol}$=10^{-6}$ and \texttt{rtol}$=10^{-5}$, and sorted
-distance multisets versus brute force use \texttt{atol}$=10^{-6}$ and
-\texttt{rtol}$=10^{-3}$. Each comparison requires
-$|a-b|\le\texttt{atol}+\texttt{rtol}|b|$, with $b$ the reference value.
+The private benchmark harness uses \texttt{pca\_correctness.py} for its FP32
+check. For sorted squared distances, the absolute and relative tolerances
+are $(10^{-6},10^{-3})$ against FP32 brute force and $(10^{-7},10^{-5})$
+against FP64 brute force. For returned versus recomputed distances, both checks
+use $(10^{-6},10^{-5})$. Each comparison requires
+$|a-b|\leq\mathrm{atol}+\mathrm{rtol}|b|$ for each reference value $b$.
 
 \clearpage
 \endgroup
