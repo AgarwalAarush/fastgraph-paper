@@ -1,29 +1,21 @@
 # FastGraph: PCA-Subspace Exact GPU kNN
 
-This is the manuscript repository for the FastGraph paper. The current
-source and PDF contain the physics-facing rewrite with November 11, 2026
-reviewer evidence: controlled covariance/feature scaling, explicit seed
-uncertainty, numerical checks, and sampled peak memory. This is an author-review
-draft, not a submitted or newly tagged release. The historical headline
-figures and preprint typography are retained.
-Historical *Array* and arXiv submission bundles remain archived separately.
+This is the manuscript repository for FastGraph. The working Array revision
+for ARRAY-D-26-06536 is in `Paper.tex`. It compares FastGraph with external GPU libraries inside GravNet and on
+learned-coordinate tensors, and adds event-preserving detector controls.
+A dedicated ablation measures the contribution of FastGraph's PCA index.
 
-Read [the new evidence packet](submission/reviewer-evidence-2026-11-11/README.md)
-for source identities, replication limits, and reviewer requests still unmet.
-
-## Current CPC Manuscript
-
-Read [the revision package](submission/cpc-resubmission-2026-10-24/README.md)
-for the manuscript, source bundle, editor-response draft, change log, and
-author-confirmation flags. This is a proposed new CPC submission following
-the September 20 desk decision. No journal submission has been made by this
-editing pass; the separate Array consideration must be resolved by the authors.
+The [Array evidence packet](submission/array-revision-2026-11-28/README.md)
+contains the aggregate inputs and figure regeneration command. The
+[November 11 packet](submission/reviewer-evidence-2026-11-11/README.md)
+records the earlier supplementary controls. The [October CPC package](submission/cpc-resubmission-2026-10-24/README.md),
+historical Array submission, and arXiv bundles remain archived.
 
 ## Release Entry Point
 
 Use the immutable `pca-fgc-paper-v1.3.4` tag for the experimental artifacts.
-The current manuscript includes the September 29 corrections and the October
-24 CPC rewrite; the older tag preserves the preceding manuscript.
+The working manuscript builds on the historical releases and keeps their
+figures and data protocols identifiable.
 The earlier `v1.0.1` release remains intact as the original submission audit
 record.
 
@@ -35,8 +27,8 @@ record.
 | `AgarwalAarush/clover-knn` | Pinned third-party d=3 comparison fork |
 
 Read [REPRODUCIBILITY.md](REPRODUCIBILITY.md) before using the benchmark
-artifacts. The restricted HGCAL source is not public; the exact result CSVs
-and synthetic reproduction are public.
+artifacts. The historical result CSVs and synthetic benchmark harness
+require companion-repository access.
 
 ## Building The Paper
 
@@ -44,8 +36,9 @@ and synthetic reproduction are public.
 latexmk -pdf -interaction=nonstopmode -halt-on-error Paper.tex
 ```
 
-`Paper.pdf` is the compiled release artifact. `media/` contains the figures
-referenced by the manuscript.
+`Paper.pdf` is the compiled release artifact from the base revision.
+Build `Paper.tex` to render the working Array draft. `media/` contains
+the figures referenced by the source.
 
 ## Archived arXiv Upload
 

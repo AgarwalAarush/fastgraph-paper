@@ -28,6 +28,8 @@
 \setcounter{topnumber}{3}
 \setcounter{bottomnumber}{2}
 \setcounter{totalnumber}{5}
+\widowpenalty=10000
+\clubpenalty=10000
 
 \lstset{
     basicstyle=\ttfamily\small,
@@ -85,9 +87,8 @@
 \renewcommand{\bibfont}{\normalfont\normalsize}
 
 %% ============================================================
-%% Numeric-claim macros — every quantitative claim in the body
-%% is bound to one of these. Headline HGCAL values use N=5M, k=40
-%% unless otherwise noted.
+%% Numeric-claim macros — historical single-segment HGCAL values
+%% use N=5M, K=40 unless otherwise noted.
 %% ============================================================
 
 % Per-dimension speedups vs FAISS-GPU IndexFlatL2
@@ -138,7 +139,7 @@
 % median of 3 reps. FastGraph vs cuVS BF (the fastest exact GPU baseline
 % on isotropic data). FastGraph is slower at d>=7; we drop those macros and
 % report the synthetic-data contrast in a small table inside sec:synthetic.
-\newcommand{\spdSynthDthree}{55\ensuremath{\times}}
+\newcommand{\spdSynthDthree}{55.0\ensuremath{\times}}
 \newcommand{\spdSynthDfive}{4.8\ensuremath{\times}}
 
 \newcommand{\hgcalRecHits}{1.16\,billion}
@@ -155,7 +156,7 @@
 
 \begin{frontmatter}
 
-\title{FastGraph: PCA-Subspace Binning for Exact GPU Neighbor Search in Calorimeter Reconstruction}
+\title{FastGraph: PCA-Subspace Binned $k$-Nearest-Neighbor Graph Construction for GPU Geometric Deep Learning}
 
 %% Authors
 \preprintauthor[cmu]{Aarush Agarwal\corref{cor1}}{aarusha@andrew.cmu.edu}
@@ -189,30 +190,22 @@
             city={Zürich},
             country={Switzerland}}
 
+
 \begin{abstract}
-Separating overlapping particle showers in the CMS High Granularity
-Calorimeter (HGCAL) requires reconstruction methods that exploit sparse,
-irregular energy deposits. GravNet-based approaches exchange information
-between hits through neighbor graphs in learned coordinate spaces, requiring
-repeated graph construction. We present \textbf{FastGraph}, a CUDA/PyTorch
-implementation of exact $k$-nearest-neighbor search motivated by this
-computational task. It uses a principal component analysis (PCA) subspace
-for cell-list pruning while evaluating candidate distances in the original
-feature space. An orthonormal projection supplies a lower bound for exact
-search in exact arithmetic; finite-precision correctness is assessed
-separately in bounded tests. The study covers $d{=}2$--$10$, with PCA used
-at $d{=}4$--$10$, and includes an opt-in differentiable GravNet integration.
-On a 5\,M-point, single-segment HGCAL detector-feature stress test at
-$d{=}8$, $k{=}40$, FastGraph constructs the graph in \fgcPCADeight,
-with speedups of up to $41\times$ over FAISS-GPU and $19\times$ over cuVS
-brute force. The measured speedup over approximate CAGRA is $17\times$,
-without a matched-recall comparison. Separate covariance controls reproduce
-the concentrated-input advantage across three data seeds; isotropic and
-standardized-feature controls expose regimes where brute force is faster.
-These results establish a kernel-level
-advantage on the tested detector-feature distributions; event-batched
-learned-coordinate workloads, reconstruction performance, and end-to-end
-model throughput remain to be evaluated.
+Dynamic graph neural networks repeatedly construct $k$-nearest-neighbor
+graphs in learned latent spaces, making GPU-accelerated graph construction
+an important operation in scientific point-cloud workloads. We present
+\textbf{FastGraph}, a GPU algorithm for the repeated, low-dimensional
+searches in GravNet-style layers, with a differentiable PyTorch
+integration. FastGraph bins points in a principal
+component analysis (PCA) subspace and uses projected distance bounds to
+prune bins, while computing candidate distances in the original
+coordinates to preserve exactness in real arithmetic. On a four-layer
+GravNet calorimeter-reconstruction model with $K{=}40$, FastGraph had the lowest median forward-pass latency of every GPU library
+tested at all five pileup levels (40--200). At pileup 200 it was
+$9.8\times$ faster than cuVS brute force and $16.2\times$ faster than
+FAISS FlatL2, and its advantage over both grew steadily with pileup from
+$4.9\times$ and $11.9\times$ at pileup 40.
 \end{abstract}
 
 \begin{keyword}
@@ -223,101 +216,97 @@ Calorimeter Reconstruction \sep Computational Particle Physics \sep $k$-Nearest 
 
 \section{Introduction}
 
-Calorimetric particle reconstruction begins with many local energy
-deposits and must infer the particles that produced them. An incident
-electron, photon, or hadron can initiate a shower of secondary particles; nearby
-showers can overlap, making the assignment of measured deposits to
-individual particles ambiguous. This challenge is particularly acute in
-the High-Luminosity Large Hadron Collider, where additional proton--proton
-collisions in the same bunch crossing (pileup) increase the density of
-energy deposits. The CMS High Granularity Calorimeter (HGCAL) is designed to
-resolve shower structure through fine transverse and longitudinal
-segmentation~\cite{pitters2018hgcal}. Exploiting that information requires
-algorithms that separate showers while retaining the information needed
-to estimate particle energies and positions. Published HGCAL studies
-have therefore explored joint hit clustering, particle identification,
-and energy regression within computational and memory
-constraints~\cite{qasim2021multiparticle}.
+Many dynamic graph neural networks (GNNs) rebuild a $k$-nearest-neighbor
+graph from learned coordinates at every layer, so graph construction recurs
+throughout training and inference in scientific point-cloud workloads. A
+prominent example is calorimeter reconstruction at the
+High-Luminosity Large Hadron Collider, where overlapping showers and
+additional proton--proton collisions in the same bunch crossing (pileup)
+produce dense, irregular sets of energy deposits. The CMS High Granularity
+Calorimeter (HGCAL) resolves shower structure through fine transverse and
+longitudinal segmentation~\cite{pitters2018hgcal}. GravNet~\cite{Qasim2019GravNet}
+treats each hit as a graph node, maps its features to learned coordinates,
+and connects it to its nearest neighbors in that space. Together with an
+object condensation loss, this approach has been investigated for
+multi-particle reconstruction~\cite{Kieseler2020ObjectCondensation,qasim2021multiparticle,bhattacharya2022gnn}.
+Because the learned coordinates change, the graph must be rebuilt at every
+layer and forward pass.
 
-The computational representation matters because detector hits form a
-sparse, irregular point set rather than a regular image. A graph neural
-network (GNN) represents each hit as a node and uses edges to exchange
-information between selected hits. In GravNet~\cite{Qasim2019GravNet},
-the network maps hit features to learned coordinates and connects each
-hit to a fixed number of nearby points in that coordinate space.
-Distance-weighted aggregation then updates the hit representation.
-These learned coordinates express similarity relevant to reconstruction;
-they need not coincide with physical detector positions, and a neighbor
-edge is not itself an assignment to a shower. Together with an object
-condensation loss, which trains the network to organize hits into
-reconstructable objects, this approach has been investigated for
-multi-particle calorimeter reconstruction~\cite{Kieseler2020ObjectCondensation,qasim2021multiparticle,bhattacharya2022gnn}.
+Exhaustive all-query search over $N$ points with $d$ coordinates requires
+$O(N^2d)$ distance work. The original GravNet study uses four learned
+coordinates~\cite{Qasim2019GravNet}. We evaluate a four-dimensional GravNet
+checkpoint and use detector-feature and synthetic inputs to study higher
+dimensions ($d{=}4$--$10$). EdgeConv~\cite{wang2019dynamic} and
+ParticleNet~\cite{qu2020particlenet} also rebuild feature-space graphs, but
+their later layers can be much higher-dimensional and lie outside the regime
+studied here. When the learned coordinates change, graph-based approximate
+methods such as GGNN and CAGRA must rebuild their index, and their settings
+trade latency against recall, while exhaustive search cannot exploit any
+structure in the embedding. Because graph construction is only part of a model step, we measure both
+neighbor search and full-model latency.
 
-Constructing these neighborhoods is a recurring numerical task. For
-$N$ hits with $d$ coordinates, exhaustive all-query neighbor search
-requires $O(N^2d)$ distance work. Unlike a static detector adjacency,
-a learned-coordinate graph must be rebuilt when the coordinates change
-between network layers or forward passes. The original GravNet study
-uses $d{=}4$ for this search~\cite{Qasim2019GravNet}, motivating the
-$d{=}4$--$10$ range examined here. Reducing graph-construction cost
-could make such reconstruction models less expensive to execute;
-the gain in a complete model also depends on feature transformations,
-message passing, and backpropagation. We therefore study neighbor
-construction as a computational component and do not assume that its
-speedup transfers unchanged to event reconstruction.
+\paragraph*{Why exact $k$NN matters in this regime}
+Exact $k$NN provides a fixed distance criterion without an index-specific
+recall target or quality hyperparameter, although tied distances can still
+admit several valid neighbor sets unless a tie-breaking rule is fixed.
+Approximate construction changes the selected edge set, and graph-learning
+studies show that edge perturbations can alter downstream predictions
+substantially~\cite{zugner2018adversarial,klicpera2019diffusion}. We do not
+claim that approximate-$k$NN errors produce a measurable physics systematic;
+we evaluate only the engineering case for exact construction.
 
-A useful starting point for computational physics is the cell list,
-familiar from molecular-simulation neighbor searches~\cite{verlet1967,howard2016neighbor}.
-Points are assigned to spatial bins so that nearby bins can be searched
-without evaluating every pairwise distance. A grid with
-$n_{\text{bins}}$ divisions along each of $d$ axes contains
-$n_{\text{bins}}^d$ cells, however, making a full grid costly even at
-moderate $d$. FastGraph instead bins in a small principal-component
-subspace and evaluates candidate distances using all original
-coordinates. The projection serves only as a search index: it does not
-replace the distance metric chosen by the reconstruction model.
-Because an orthonormal projection cannot increase a distance, bounds
-in the binning space can certify termination of the full-space search
-in exact arithmetic. Section~\ref{sec:exactness} states the assumptions
-and distinguishes this argument from FP32 validation.
+The classical low-dimensional accelerator is the cell
+list~\cite{verlet1967,howard2016neighbor}, which searches only the bins near a
+query. A grid with $n_{\text{bins}}$ divisions along each of $d$ axes
+contains $n_{\text{bins}}^d$ cells, however, which is costly even at moderate
+$d$. FastGraph addresses this with a data-adaptive choice of binning
+coordinates. It bins in a principal-component subspace fitted to sampled
+coordinates on each call, bounds distances to unvisited bins in the projected
+space, and ranks candidates by their distance in the original coordinates.
+Orthogonal projection cannot increase distances, so the projected distance
+from the query to an unvisited bin bounds from below the original-space
+distance to every point in that bin. Once these bounds reach the current
+$K$th-neighbor distance, the search can stop, and the result is exact in real
+arithmetic (Section~\ref{sec:exactness}). The default grid uses three binning
+axes; for $d\le3$, FastGraph skips PCA and bins directly on the input axes.
 
-The contribution is the formulation and CUDA/PyTorch realization of
-this sampled-PCA cell-list search for repeated, low-to-moderate-dimensional
-graph construction. PCA indexing and spatial pruning are established
-ideas; our study examines their combination with full-space distance
-evaluation, event-local search support, and distance gradients in a
-GPU graph-construction primitive. Exact search provides a specified
-distance criterion without an approximate index's recall parameter,
-although tied distances can admit several valid edge sets. We do not
-establish that exact neighbors improve HGCAL physics performance over
-approximate neighbors.
+This paper makes three contributions: the PCA-subspace binned search with its
+exactness argument; a CUDA and PyTorch implementation that searches within each
+event and passes gradients to the input coordinates through the selected
+squared distances, with indices and projection held fixed; and a measurement
+study of full-model GravNet latency against cuVS, FAISS, GGNN, and CAGRA at five
+pileup levels with sampled distance-recall audits, together with standalone,
+event-preserving, synthetic, and historical scaling tests that include the
+regimes where cuVS, FAISS, GGNN, or CLOVER are faster.
 
-We evaluate the implementation on detector-derived HGCAL hit features
-and on controlled synthetic distributions. The HGCAL benchmark
-concatenates events into one segment and uses stored feature columns,
-whose semantics and preprocessing are unavailable in the supplied
-artifact; it is a kernel stress test rather than a sample of learned
-coordinates from a reconstruction model. At $d{=}8$, $N{=}5$\,M,
-$k{=}40$, FastGraph takes \fgcPCADeight\ versus \faissDeight\ for
-exact FAISS-GPU and \cuvsBFDeight\ for exact cuVS brute force.
-Across $d{=}2$--$10$ at this $(N,k)$ point, geometric-mean speedups
-are \geoFaiss\ and \geoCuvs, respectively. The $d{=}2$--$3$
-measurements are axis-aligned controls; PCA is used at $d{=}4$--$10$.
-The synthetic study and the direct three-dimensional comparison
-identify distributions on which the advantage decreases or other
-methods win. These tests establish where the computational component
-is effective; event-preserving learned-coordinate timings and
-reconstruction observables remain necessary to assess its benefit
-to the motivating physics application.
-
-The following sections place the method among existing neighbor-search
-approaches, derive its search criterion, and describe its implementation.
-The performance study then separates detector-feature timings,
-distribution and parameter controls, memory measurements, and correctness
-checks before discussing the limits of the evidence.
+On the evaluated four-layer GravNet checkpoint, FastGraph had the lowest median
+forward latency at all five tested pileup levels, and at pileup 200 it was
+$9.8\times$ faster than cuVS brute force and $16.2\times$ faster than FAISS
+FlatL2. Controlled inputs show that the advantage can narrow as more variance
+falls outside the indexed subspace.
 
 \section{Related Work}
 \label{sec:related-work}
+
+FastGraph builds on the cell-list approach to reducing candidate work.
+Cell lists
+are widely used in molecular simulations, including GPU neighbor-list
+construction~\cite{verlet1967,howard2016neighbor}. For nearest-neighbor
+search, points can be sorted by bin and searched through expanding
+shells until the current neighbor radius excludes all unvisited cells.
+Their grid storage grows exponentially with the number of binning
+axes, which motivates indexing only a few coordinates.
+Qasim's PhD thesis~\cite{qasim2023thesis} discusses the practical grid
+dimensionality limit in the GNN context. FastGraph uses a principal subspace
+for the grid coordinates. Section~\ref{sec:mbd-ablation} isolates the
+effect of those coordinates in an internal ablation.
+
+Sproull used the direction of maximum variance to choose splits in a
+$k$-d tree~\cite{sproull1991refinements}. FastGraph uses principal
+directions to orient a uniform GPU grid. It evaluates distances in
+the original coordinates and uses the contraction
+$V_k V_k^\top \preceq I_d$ to bound unvisited bins
+(Section~\ref{sec:exactness}).
 
 Neighbor search in a reconstruction model can be accelerated either by
 evaluating all distances efficiently or by reducing the candidate set.
@@ -334,36 +323,6 @@ settings~\cite{dashti2013efficient,komarov2014fast}. PyTorch Geometric
 exposes the widely used \texttt{knn\_graph} interface through its
 \texttt{torch\_cluster} extension~\cite{fey2019pyg}; we treat it as a
 framework interface rather than a distinct algorithmic baseline.
-FastGraph is not
-the first exact GPU $k$NN library; it specializes the accelerator for
-the small-$d$ exact graph-construction setting that arises in dynamic
-GNN layers.
-
-Reducing candidate work instead requires a spatial index. Cell lists
-are widely used in molecular simulations, including GPU neighbor-list
-construction~\cite{verlet1967,howard2016neighbor}. For nearest-neighbor
-search, points can be sorted by bin and searched through expanding
-shells until the current neighbor radius excludes all unvisited cells.
-Their grid storage grows exponentially with the number of binning
-axes, which motivates indexing only a few coordinates.
-Qasim's PhD thesis~\cite{qasim2023thesis} discusses the practical grid
-dimensionality limit in the GNN context. FastGraph uses a principal subspace
-for the grid coordinates; an axis-aligned first-column choice is retained only
-as an internal ablation.
-
-Choosing those coordinates adaptively connects cell lists to a broader
-history of projected indexing. Using a principal-component projection as a coordinate system for
-spatial indexing has a long history; Sproull's $k$-d tree
-refinements~\cite{sproull1991refinements} already noted that
-splitting on the direction of maximum variance yields more balanced
-partitions than splitting on a coordinate axis. Principal-axis tree
-variants use a similar idea for CPU-side neighbor search. Neither PCA
-indexing nor lower-bound pruning is new by itself. FastGraph applies a
-partial top-$k$ projection to a uniform GPU cell list, retains original
-$d$-dimensional distances, and exposes the resulting search to dynamic
-graph layers. The contraction $V_k V_k^\top \preceq I_d$ supplies its
-exact-arithmetic termination criterion (Section~\ref{sec:method}); the
-experiments assess the benefit of this choice of binning basis.
 
 Other spatial indices provide particularly strong alternatives in
 three dimensions. A separate line of work targets exact GPU $k$NN through dedicated
@@ -375,15 +334,12 @@ neighbor search and report large speedups over shader-core baselines
 in 3D. LBVH-kNN~\cite{jakob2021optimized} (\texttt{cupy-knn}) attains
 similar gains via a left-balanced LBVH built without dedicated
 RT hardware. CLOVER~\cite{kamel2025clover} introduces a GPU-native,
-Voronoi spatio-graph approach to exact $k$NN and reports
-$4\times$ over an ``optimized grid'' baseline and
-$230\times$ over FAISS on low-dimensional spatial data. All of these methods are
-implemented and evaluated for two- or three-dimensional inputs: Arkade
-notes that RT cores build BVHs only on three-dimensional data, CLOVER's
-reference implementation asserts \texttt{D == 3}, and LBVH-kNN is
-evaluated exclusively in 3D. We include a direct head-to-head against
-CLOVER at $d{=}3$ in Section~\ref{sec:clover}, but the released methods
-do not provide a $d{=}4$--$10$ path comparable to the one evaluated here.
+Voronoi spatio-graph approach to exact $k$NN. Its reference implementation
+requires three-dimensional input. The cited RT-core and LBVH
+implementations also target spatial inputs. We compare directly with
+CLOVER in 3D (Section~\ref{sec:clover}). The implementations considered
+here offer no comparable path for the $d{=}4$--$10$ workloads evaluated
+in this paper.
 
 When exact neighbors are unnecessary, GPU-resident approximate nearest
 neighbor (ANN) systems offer a further option. SONG~\cite{zhao2020song} decomposes graph
@@ -396,7 +352,7 @@ to reduce memory traffic during construction~\cite{wang2021large}.
 These systems expose a tunable recall--throughput tradeoff for
 high-throughput vector retrieval; FastGraph instead targets exact,
 small-$d$ graph construction. We benchmark CAGRA and GGNN as approximate
-comparators (Section~\ref{sec:recall}) but do not include CPU-only ANN
+comparators (Sections~\ref{sec:physics-connection} and~\ref{sec:recall}) but do not include CPU-only ANN
 systems (HNSW, ScaNN, Annoy)~\cite{malkov2020hnsw,guo2020scann,bernhardsson2013annoy}
 in the timing tables: the point tensors and large intermediate arrays remain
 GPU-resident, and a CPU-side detour for bulk data would not be a fair comparator.
@@ -423,37 +379,41 @@ feature spaces that can occur in later EdgeConv or ParticleNet layers.
 
 In the algorithm and complexity analysis, $K$ denotes the requested
 neighborhood size (including self), and $k$ denotes the binning-subspace
-dimension. Experimental figure labels use the conventional $k$ for
-neighborhood size; binning dimensions are identified explicitly.
+dimension. Some archived plot images use lowercase $k$ for the
+neighborhood size labeled $K$ in their captions.
+
+FastGraph estimates a PCA basis, bins the projected points within
+each event, and visits successive shells of bins around each query.
+It ranks candidates using their original coordinates and stops when
+the projected bound excludes every unvisited bin.
 
 \subsection{Phase 1: Subspace estimation}
 \label{sec:phase1}
 
 Given the input coordinates
 $X \in \mathbb{R}^{N \times d}$ for the current call, FastGraph samples
-up to 50,000 rows, centers that sample, and computes the top-$k$ principal
-axes with \texttt{torch.pca\_lowrank}. The current release fits one
+and centers up to 50,000 rows. It estimates the top-$k$ principal axes
+using \texttt{torch.pca\_lowrank}. The current release fits one
 projection for the complete coordinate tensor rather than a separate
 projection for each \texttt{row\_splits} segment. The number of
 binning axes $k$ is a user-facing hyperparameter; we default to
-$k = \mbdPCAdefault$ for the HGCAL workloads in this paper, justified
-empirically in the ablation of Section~\ref{sec:mbd-ablation}. The
+$k = \mbdPCAdefault$, the fastest setting in the reference sweep
+in Section~\ref{sec:headline}. The
 resulting projection matrix $V_k \in \mathbb{R}^{d \times k}$
-satisfies $V_k^\top V_k = I_k$ and $V_k V_k^\top \preceq I_d$. The
+satisfies $V_k^\top V_k = I_k$ and $V_k V_k^\top \preceq I_d$.
+The
 projected coordinates used for binning are $Y = X V_k$. PCA estimation
 is performed once per call on the GPU and is included in the reported
-FastGraph timing. The random subsample follows PyTorch's active random
-number-generator state.
+FastGraph timing. The subsample uses PyTorch's active random number generator.
 
-This construction simplifies when the input dimensionality $d$ does not exceed the binning
-dimensionality $k$, FastGraph skips PCA estimation entirely and
-binds the binning axes to the raw input axes; the projection
-$V_k$ reduces to the identity (up to permutation), $Y = X$, and the
+When the input dimensionality $d$ does not exceed the requested binning
+dimensionality $k$, FastGraph skips PCA estimation and binds the bins to the
+raw input axes. The projection reduces to the identity, $Y = X$, and the
 algorithm behaves exactly as a classical axis-aligned cell list. With
 the default $k = \mbdPCAdefault$, the $d \in \{2, 3\}$ gains therefore
 come from the underlying cell-list machinery; the PCA contribution
-begins at $d > k$, covering the $d{=}4$--$10$ detector-feature
-experiments motivated by the GravNet search dimension.
+begins at $d > k$, covering the $d{=}4$ GravNet and $d{=}4$--$10$
+detector-feature experiments.
 
 \subsection{Phase 2: Binning in the projected subspace}
 \label{sec:phase2}
@@ -495,8 +455,7 @@ maintained incrementally.
 \label{sec:exactness}
 
 For finite inputs with valid row splits, a supported projection dimension
-$2 \le k \le d$, and at least $K$ eligible points in each segment (or in
-its direction-masked subset), consider the standard cube-radius termination
+$2 \le k \le d$, and at least $K$ eligible points in each segment, consider the standard cube-radius termination
 test applied to bins in the projected subspace while all candidate distances
 are evaluated in the full input space. The
 exactness of this test rests on a single observation about the partial
@@ -510,20 +469,22 @@ because $V_k V_k^\top$ has eigenvalues in $\{0,1\}$ and is therefore
 $\preceq I_d$. Equivalently, the projection is contractive: the
 projected distance never overestimates the true distance.
 
-After visiting all bins within the current hypercube shell of radius
-$s$, any unvisited bin lies at projected distance at least
-$w \cdot s$ from $y_q$, where $w$ is the scalar width shared by all
-projected axes in the released implementation. Thus any unvisited point
+After visiting shell $s$, any unvisited bin is at least $s+1$ bin
+indices away from the query bin along some projected axis. Even from
+the nearest face of the query bin, at least $s$ full bin widths separate
+the query from that bin. With the common width $w$, any unvisited point
 satisfies $\|y_q - y_u\|^2 \ge (w \cdot s)^2$. Combined with the
 contraction above, $\|x_q - x_u\|^2 \ge (w \cdot s)^2$, so
 once the top-$K$ buffer has filled and $(w \cdot s)^2 > r_K^2$, no unseen
 point can be closer in the true distance than the current $K$-th
 neighbor. The algorithm may safely terminate; the returned $K$
-neighbors are exact in exact arithmetic. This argument assumes an
-orthonormal projection and does not bound floating-point errors in the
-projection or pruning test. The FP32 implementation is validated separately
+neighbors are exact in real arithmetic. The proof uses orthonormality.
+The directions estimated from the sample determine which bins can be
+pruned. Floating-point errors in the projection and pruning test are
+outside the proof. The FP32 implementation is validated separately
 against brute force at tractable scale, with the distance criteria and
-numerical tolerances reported in Section~\ref{sec:recall}.
+numerical tolerances reported in Section~\ref{sec:recall-def} and
+\ref{app:recall-tolerances}.
 
 \subsection{Search implementation}
 
@@ -539,21 +500,17 @@ separate from the distance kernel also makes the projected walk
 event-local: the same row-split offsets and contiguous bin slices can
 be reused across all queries in the batch.
 
-Algorithm~\ref{alg:knn} makes the projected-vs-original-space
-distinction explicit: the bin indices (\texttt{binIdx}) and the
-stepper operate on $y$-space; the distance function
-\texttt{calcDist} operates on the original $x$-space coordinates;
-the termination test references the projected-space cube radius;
-the contraction argument certifies the result. This separation keeps
-the implementation and the proof aligned: projected-space search only
-decides which bins to visit, while exactness is enforced by the
-original-space distance computation.
+In Algorithm~\ref{alg:knn}, the bin indices and shell enumerator
+operate in projected space. The distance function ranks candidates
+using their original coordinates. Exhaustive enumeration through
+shell $s$ makes the projected bound valid for every unvisited point,
+so the stopping rule can certify the returned neighbors.
 
 \begin{algorithm}[!htbp]
 \small
 \DontPrintSemicolon
-\KwIn{\texttt{coords}[$n_v$][$n_c$] (original-space $X$), $V_k$, \texttt{binIdx}[$n_v$] (projected-space bins), \texttt{binOffsets}[$n_v$][$n_b{+}1$], \texttt{binBounds}[$n_B$], \texttt{binCounts}[$n_b$], scalar \texttt{binWidth}, $n_v,K,n_c,n_b,n_B$}
-\KwOut{\texttt{neighbors}[$n_v$][$K$] indices including slot 0 self by convention, $r_K^2$ values}
+\KwIn{\texttt{coords}[$n_v$][$n_c$] (original-space $X$), \texttt{binIdx}[$n_v$] (projected-space bins), \texttt{binOffsets}[$n_v$][$n_b{+}1$], \texttt{binBounds}[$n_B$], \texttt{binCounts}[$n_b$], scalar \texttt{binWidth}, $n_v,K,n_c,n_b,n_B$}
+\KwOut{$n_v\times K$ neighbor indices and their squared distances, with self in slot 0 by convention}
 \ForEach{$v \in [0,n_v)$ \textbf{in parallel}}{
   \texttt{neighbors}[v][0]$\leftarrow(v,0)$; \texttt{filled}$\leftarrow1$; $(\texttt{maxIdx},\texttt{maxD2})\leftarrow(0,0)$\;
   $\texttt{totalBins}\leftarrow\prod_{d=0}^{n_b-1}\texttt{binCounts}[d]$, $\texttt{gOff}\leftarrow \texttt{totalBins}\cdot\lfloor \texttt{binIdx}[v]/\texttt{totalBins}\rfloor$\;
@@ -570,7 +527,11 @@ original-space distance computation.
       \For{$u\in[s_b,e_b)$}{
         \If{$u{=}v$}{\Continue}
         $\texttt{d2}\leftarrow \texttt{calcDist}(v,u)$ \tcp*{full $d$-dim $\sum_i(x_{v,i}-x_{u,i})^2$, NOT projected}
-        \If{$\texttt{filled}<K$}{\texttt{neighbors}[v][\texttt{filled}]$\leftarrow(u,\texttt{d2})$;\ \If{$\texttt{d2}>\texttt{maxD2}$}{$(\texttt{maxIdx},\texttt{maxD2})\leftarrow(\texttt{filled},\texttt{d2})$}; \texttt{filled}++}
+        \If{$\texttt{filled}<K$}{
+          \texttt{neighbors}[v][\texttt{filled}]$\leftarrow(u,\texttt{d2})$\;
+          \If{$\texttt{d2}>\texttt{maxD2}$}{$(\texttt{maxIdx},\texttt{maxD2})\leftarrow(\texttt{filled},\texttt{d2})$\;}
+          \texttt{filled}++\;
+        }
         \ElseIf{$\texttt{d2}<\texttt{maxD2}$}{\texttt{neighbors}[v][\texttt{maxIdx}]$\leftarrow(u,\texttt{d2})$;\ $(\texttt{maxIdx},\texttt{maxD2})\leftarrow\texttt{findMaxDist}(\texttt{neighbors}[v])$}
       }
       \texttt{cont}$\leftarrow$ true
@@ -582,71 +543,57 @@ original-space distance computation.
 \caption{\textbf{PCA-Subspace Binned-Select-kNN}: bins live in projected $y$-space; distances are computed in original $x$-space. Slot 0 is the query point itself, matching the FastGraph tensor convention; downstream message-passing code may drop or ignore this self edge.}
 \label{alg:knn}
 \end{algorithm}
+\FloatBarrier
 
-\vspace{-0.6em}
 \subsection{Complexity}
 
-For a single segment, let $B = n_{\text{bins}}^{k}$ be the size of the
-bin grid; for multiple segments, let $B$ denote their total allocated bin
-count. Both PCA-subspace binning and the axis-aligned $k$-coordinate
-control avoid a full $n_{\text{bins}}^{d}$ grid. PCA changes the choice of
-binning axes rather than the grid's dimensional dependence.
+\paragraph{Setup}
+Let $N$ be the number of points and $B$ the total number of allocated
+grid cells across segments. A grid with $n_{\rm bins}$ bins per axis
+has $n_{\rm bins}^{k}$ cells in the indexed subspace. With sample size
+$S=\min(N,50{,}000)$ and rank parameter $q=\min(k+2,d)$, the randomized
+PCA fit takes $O(Sdq+(S+d)q^2)$ work for a fixed number of iterations.
+PCA fitting requires $S\ge q$. Projection takes $O(Ndk)$ work.
+Binning takes $O(Nk+NR)$ work for $R$ segments because each point
+scans the event boundaries. Sorting and offset construction take
+$O(N\log N+B)$. For fixed $k$ and $q$, setup costs
+$O(Nd+NR+N\log N+B)$. Working storage and outputs take
+$O(N(d+k+K)+B)$ space.
 
-To quantify setup work, let $S=\min(N,50{,}000)$ be the PCA sample
-size and $q=\min(k+2,d)$ the low-rank solve size. For the fixed number
-of randomized iterations used by \texttt{torch.pca\_lowrank}, the
-subspace fit costs $O(Sdq+(S+d)q^2)$, followed by $O(Ndk)$ to project
-all points. This is a sampled low-rank computation, not a full
-$O(Nd^2+d^3)$ eigendecomposition. Binning, sorting, and offset
-construction take $O(N \log N + B)$.
-
-The associated auxiliary memory is $O(N(d + k + K) + B)$:
-sorted coordinates, projected coordinates, permutation, neighbor
-indices, and bin offsets.
-
-Search work depends on the input distribution. Let $C_v$ be the number of candidate
-points evaluated for query $v$, and $E_v$ the number of cell-offset tests
-performed by the shell enumerator, including rejected offsets. Each
-candidate requires $O(d)$ distance work and at most $O(K)$ for the
-top-$K$ update; cell-offset bookkeeping costs $O(k)$ per test. The query
-cost is therefore $O(kE_v+C_v(d+K))$. Uniform projected density alone
-does not imply $C_v=O(K)$: many points may be close in projection but far
-apart in the discarded dimensions. When pruning and bin occupancy keep
-both $C_v$ and $E_v$ proportional to $K$, this reduces to $O(K(d+K))$
-for fixed $k$. In the worst case, every point in a segment is evaluated,
-giving $O(N_v(d+K))$ candidate work for segment size $N_v$, in addition
-to shell enumeration.
-
-Combining setup with the work summed across queries gives
+\paragraph{Search}
+Let $\bar E$ and $\bar C$ be the averages over the $N$ queries of the
+number of cell-offset tests, including rejected offsets, and candidate
+points evaluated. A cell-offset test takes $O(k)$ work. Each candidate
+takes $O(d)$ distance work and at most $O(K)$ work to update the
+neighbor buffer. The total search work is therefore
 \[
- O\!\left(Sdq+(S+d)q^2+Ndk+N\log N+B+
- \sum_{v=1}^{N}\bigl[kE_v+C_v(d+K)\bigr]\right).
+ O\!\left(N\,[k\bar E+(d+K)\bar C]\right).
 \]
-Queries execute in parallel on the GPU; elapsed time also depends on
-load imbalance, memory traffic, and resource occupancy.
+These averages describe a given workload and depend on input geometry
+and bin occupancy. With $K{=}40$, FastGraph averaged about 1,800--8,000
+candidate evaluations per query across the eight instrumented GravNet
+layer/event pairs (\path{learned-pruning.csv} in the evidence packet).
+If pruning cannot
+exclude any candidates, a segment of $n$ points can require
+$O(n^2(d+K))$ candidate work in addition to shell enumeration. GPU
+wall time also depends on load balance and memory traffic.
 
 \subsection{Gradient flow and PyTorch integration}
 
-FastGraph exposes gradients through the continuous outputs of the
-kernel---the selected squared distances and the input coordinates---
-while treating the discrete neighbor indices and the projection
-matrix $V_k$ as constants in the backward pass. Concretely, the
-forward returns $(\text{idx}, \text{dist}^2)$ and the backward
-applies the chain rule with respect to $\text{dist}^2$ and the input
-coordinates, yielding a subgradient of the piecewise-smooth loss
-induced by the hard neighbor selection. This is the same gradient
-model used by any fixed-index distance layer
-(e.g.,\ \texttt{torch.cdist} followed by \texttt{topk}) and integrates
-naturally into existing GNN autograd graphs. Treating $V_k$ as fixed per forward--backward pair keeps graph selection
-consistent within that pair; the projection is refreshed at the next forward.
-The CUDA backward uses atomic accumulation and is therefore not guaranteed
-to be bitwise deterministic.
+FastGraph returns neighbor indices and squared distances. The backward
+pass differentiates the selected distances with the indices and PCA
+basis held fixed, as in \texttt{torch.cdist} followed by \texttt{topk}.
+The next forward pass fits a new projection. The CUDA backward uses
+atomic accumulation, so repeated gradients can differ at the bit level.
+In fixed-neighbor backward diagnostics, the maximum gradient discrepancy was
+$1.4\times10^{-9}$ (Section~\ref{sec:recall}), and the GravNet training steps of
+Section~\ref{sec:mbd-ablation} produced finite, nonzero gradients.
 
 The PCA entry point is an eager-mode Python wrapper around the scripted
 axis-aligned primitive and the custom CUDA operation. A minimal usage
 example is:
 
-\begin{lstlisting}[language=Python, float=htbp, caption={Minimal eager-mode PCA-FastGraph usage.}]
+\begin{lstlisting}[language=Python, caption={Minimal eager-mode FastGraph usage.}]
 from fastgraphcompute import binned_select_knn_pca
 from fastgraphcompute.gnn_ops import GravNetOp
 
@@ -669,92 +616,337 @@ out, idx, dist2, space = layer(features, rs)
 \section{Experimental Setup}
 \label{sec:expsetup}
 
-The experiments ask whether the proposed search reduces graph-construction
-cost on detector-derived inputs, how that behavior depends on the input
-distribution and binning dimension, and what correctness evidence supports
-the implementation. All GPU experiments use a single NVIDIA A100 80\,GB PCIe with CUDA
-12.1 and PyTorch 2.5. Compared backends are exact FAISS-GPU
-\texttt{IndexFlatL2}~\cite{johnson2019billion}, cuVS brute force
-(also exact), CAGRA via cuVS~\cite{ootomo2023cagra}
-(approximate), and GGNN~\cite{ggnn} (approximate); FastGraph is
-compiled from the released source identified in the availability statement.
+All GPU runs use a single NVIDIA A100 80\,GB PCIe GPU. The model and library
+measurements use CUDA 12.1 and PyTorch 2.5, and CLOVER is built for the A100
+from the fork listed in the code availability statement. We compare FastGraph with two exact brute-force baselines,
+cuVS and FAISS-GPU \texttt{IndexFlatL2}~\cite{johnson2019billion}, and with two
+approximate methods, CAGRA~\cite{ootomo2023cagra} and GGNN~\cite{ggnn}. The
+evidence packet documents all configurations and measurement procedures.
 
-The detector-derived benchmark matrix comprises \hgcalRecHits\ CMS HGCAL
-simulation recHits concatenated across events, with ten stored feature
-columns per hit. A recHit is a reconstructed calorimeter energy deposit;
-the benchmark uses the stored numerical vectors without inferring their
-physical column definitions. The harness deterministically takes the first
-$N$ rows and first $d$ columns; the available artifact does not identify
-the column names, units, preprocessing, or normalization. Increasing $d$
-therefore changes both the number and identity of included features,
-and PCA remains sensitive to their numerical scales. Each timed slice
-is passed to the implementations as one segment rather than preserving
-event boundaries. This construction is a large-$N$ stress test of the
-kernels on detector-derived features; it is not an event-batched GNN
-workload or a learned-coordinate sample. Synthetic comparisons use
-isotropic Gaussian $\mathcal{N}(0,I_d)$ samples, allowing dimensionality
-to be varied without the changing feature identities and scales of
-the detector-derived matrix.
+\subsection{GravNet measurements}
+\label{sec:gravnet-setup}
 
-To compare computational cost on these inputs, all HGCAL timing plots
-and the headline table use the completed
-matched-input, serialized \texttt{--gres=mps:100} campaign only; older
-\texttt{mps:50} and exclusive-allocation rows are excluded. Every backend
-has the same input protocol. FastGraph/PCA, FAISS, cuVS BF, and GGNN
-have seven repetitions per completed plotted cell; CAGRA-NN-Descent has
-three. Inputs are copied to a
-Torch CUDA tensor before timing: FastGraph and GGNN consume that tensor
-directly, FAISS uses its Torch bridge, and cuVS BF and CAGRA use a
-pointer-identical CuPy DLPack view created before the timer. The timed
-region therefore includes index construction and search, but excludes data
-loading and host-to-device transfer for every backend. All timed regions are
-bracketed by device synchronization. Figures and scalar comparisons report
-medians across successful repetitions; error bars show the interquartile
-range.
+\emph{Model and inputs.} We fix the 20,000-step checkpoint of a four-layer
+GravNet model trained on toy-calorimeter events~\cite{hgcal_toy_training} and
+change only the neighbor-search backend at each layer. Every layer builds a
+$K{=}40$ graph, counting each point as its own neighbor, in learned
+four-dimensional coordinates. FastGraph uses three binning dimensions. Each
+forward pass processes one event at nominal pileup (PU) 40, 80, 120, 160, or
+200, drawn from a staged 100-event shard per level. In the external
+comparison, median hit counts range from about 92,000 at PU40 to 284,000 at
+PU200, and the paired ablation spans about 89,000 to 278,000. Model runs use 100
+MPS units.
+In this comparison, CAGRA uses NN-Descent with \texttt{itopk\_size}=512, and
+GGNN uses $\tau_{\rm query}=0.8$ with at most 400 iterations.
 
-One backend requires a different index-construction path for these inputs.
-The default CAGRA IVF-PQ build path fails in the 5\,M-point timing campaign at $d \ge 5$
-with a RAFT assertion about invalid or duplicated neighbor nodes. We did
-not isolate the internal cause of this failure. We therefore use CAGRA's
-\texttt{build\_algo="nn\_descent"}
-path for the headline timing campaign; it avoids the PQ initialization,
-succeeds across the full $d{=}2$--$10$ sweep, and is the robust full-sweep
-CAGRA timing baseline. The archived recall diagnostic predates that campaign
-and is labeled separately as default-build CAGRA.
+\emph{What is timed.} Timers are synchronized and start with inputs already on
+the GPU. Every forward pass includes fresh graph construction at each layer.
+For the external libraries, the timer also includes index setup, neighbor
+validation, and distance recomputation in PyTorch to keep their outputs
+differentiable. FAISS additionally creates fresh GPU scratch resources at each
+layer. FastGraph returns differentiable distances directly, and its validation
+runs in the untimed audit. Training-step timings add the object-condensation
+loss, truth transfers, backward pass, gradient clipping, and an AdamW update,
+restarting from the checkpoint weights with fresh optimizer state.
 
-For FastGraph, the binning subspace size $k$ is exposed as
-\texttt{max\_bin\_dims}. The benchmark binary and evaluated kernel surface
-provide compile-time template instantiations for $k \in \{2,3,4,5\}$; we
-use $k=\mbdPCAdefault$ as the default for HGCAL and ablate that surface in
-Section~\ref{sec:mbd-ablation}. The immutable source release also contains
-experimental $k=6,7$ dispatches used to probe the design boundary, but they
-are not part of the recommended headline configuration; $k=7$ exceeds the
-current per-block register budget for some configurations. The empirical
-optimum on HGCAL data is well inside the evaluated range.
+\emph{Repetitions.} The external comparison uses eight timed forwards per
+pileup level and two training steps at PU40 and PU200. The PCA ablation against
+an axis-aligned control uses 99 matched forwards and eight matched steps per
+level.
 
-A supplementary A100 study uses the same pinned FastGraph library and
-preloaded-input protocol to test covariance, feature scaling, numerical
-behavior, and synthetic segmentation. Its measurements are separate from
-the historical headline campaign. Each production timing bundle has one
-warmup followed by three measured build-plus-query repetitions in the same
-worker process. The main synthetic $K{=}40$ comparisons use three independent
-data seeds; selected $K{=}10,100$ comparisons use two. The additional
-ablation, equal-trace, segmentation, and detector-prefix controls have one
-independent input unless stated otherwise. Repeated timing measurements
-are not independent datasets. The numerical reference is direct FP64
-coordinate subtraction; large-input checks search all eligible candidates
-for the recorded query sample.
+\emph{Correctness.} Before timing, we audit 33 queries per layer on an untimed
+warmup event against direct FP64 distances to all eligible candidates.
+
+\emph{Reconstruction.} Clustering and truth matching run outside the timer, on
+the warmup and timed forward events (nine per level for the external comparison
+and 100 for the paired ablation). Clusters use $\beta>0.5$ and a distance
+threshold of 0.15. Signal particles are non-pileup particles with calorimeter
+deposits and true energy in $[5,200)$\,GeV. A strict match is a
+mutual best match that shares more than half of both the particle's and the
+cluster's calorimeter deposit. A loose match requires the cluster with the
+largest shared deposit to contain more than half the particle's deposit. Purity
+is the shared fraction of a cluster's deposit, reported as the median over
+loose matches.
+
+\emph{Standalone search.} To isolate search from the rest of the model, we
+captured pre-search tensors from forwards that use the axis-aligned control and
+use layers 1 and 4 of one event each at PU40 and PU200. Every backend receives
+identical tensors. We time index build plus query after adapter and view
+creation, over three repetitions after one warmup, and audit 129 queries per
+tensor against FP64.
+
+\subsection{Event-preserving detector inputs}
+\label{sec:event-local-setup}
+
+To test beyond one model, we build detector-feature inputs that keep event
+boundaries. We reconstructed 7,000 event boundaries from 35 source files and
+checked feature--truth alignment on 173 events. The first three stored features
+are energy, pseudorapidity, and a track
+indicator~\cite{hgcalml_nan_schema,hgcal_toy_generator}. The exact generator
+revision and physical units of the stored features remain unverified. At batch
+sizes of one, four, and sixteen events, we test five disjoint cohorts at
+$d{=}4,8,10$ and $K{=}40$, and searches stay within events.
+\emph{Standardization} centers and scales each feature column within its batch.
+It changes the metric, so raw and standardized inputs have separate FP64
+references. We report median build-plus-query time over three synchronized
+repetitions after warmup.
+
+\subsection{Single-segment and synthetic inputs}
+
+An earlier detector sweep takes the first $N$ rows and $d$ columns of simulated
+HGCAL-like recHits as a single segment. Each added column changes feature
+identity and scale as well as dimension. Timing is synchronized
+build-plus-query from GPU-resident inputs on 100 MPS units, with seven
+repetitions per point (three for CAGRA, which uses NN-Descent because its
+default build failed at $N{=}5$\,M for $d\geq5$). Gaussian controls vary dimension and the concentration of variance. The
+earlier isotropic sweep uses one seed, and the main supplementary $K{=}40$
+comparisons use three.
+
+\subsection{Distance recall}
+\label{sec:recall-def}
+
+A returned entry counts toward \emph{distance recall} when its squared distance
+$\widehat{D}_{v,j}$ satisfies
+\[
+ \widehat{D}_{v,j} \le (1+10^{-4})D_{v,(K)}+10^{-10},
+\]
+where $D_{v,(K)}$ is the $K$-th brute-force squared distance, including self.
+Distance recall is the fraction of returned entries that meet this threshold
+across the audited queries. We recompute distances from the returned indices
+against an FP64 reference and check structural validity (index validity,
+uniqueness, and event boundaries) separately. A stricter distance-multiset check
+compares all sorted returned distances for each audited query, since equal
+distances can admit several exact neighbor sets. FastGraph and its reference use
+element-wise squared $\ell_2$ distances, which avoid the cancellation that can
+affect coincident hits under the BLAS expansion. FAISS-GPU
+\texttt{IndexFlatL2} is exact under its own L2 kernel.
 
 \section{Performance Comparisons}
 
-We first compare construction times on the detector-feature stress test,
-then use synthetic inputs and a binning ablation to examine the conditions
-behind those results. Memory and recall measurements have distinct
-protocols, stated below, so they are interpreted separately from the
-headline timing campaign.
+FastGraph targets the learned latent space of a dynamic-graph network.
+The original GravNet formulation uses a four-dimensional learned space for
+neighbor construction~\cite{Qasim2019GravNet}, and we evaluate that point and
+nearby dimensions through $d{=}10$. We order the evidence by how closely it
+matches that target. Sections~\ref{sec:physics-connection}--\ref{sec:mbd-ablation}
+use a trained GravNet model: full-model timings against external libraries,
+standalone search on its learned coordinates, and the effect of PCA indexing.
+Section~\ref{sec:event-local-feature-controls} tests detector-feature inputs
+outside the model, and Section~\ref{sec:headline} reports a historical stress
+test. The remaining subsections use synthetic inputs, memory measurements, and
+a three-dimensional baseline to bound where the method helps. Distance recall
+was audited for the first four of these subsections and was not measured for
+the historical timings in Section~\ref{sec:headline}.
 
-\subsection{Dimensional scaling on detector-derived features}
+\subsection{GravNet performance against external GPU libraries}
+\label{sec:physics-connection}
+
+FastGraph had the lowest median forward latency of every library at all five
+pileup levels, and its lead over the brute-force baselines widened with
+pileup (Figure~\ref{fig:gravnet-backends} and
+Table~\ref{tab:gravnet-backends}). At PU200 the forward pass took 0.325\,s with
+FastGraph, against 3.183\,s for cuVS brute force ($9.8\times$), 5.261\,s for
+FAISS FlatL2 ($16.2\times$), and 2.752\,s for GGNN ($8.5\times$). At PU40 the
+corresponding speedups were $4.9\times$ over cuVS (0.622\,s), $11.9\times$ over
+FAISS (1.496\,s), and $7.6\times$ over GGNN (0.954\,s). Among the external
+libraries timed in the shared allocation, GGNN overtook cuVS at PU160 and was
+the fastest at PU160 and PU200, but it is approximate, as discussed below.
+Gains in the training step were smaller, because a step also includes the loss,
+backward pass, and optimizer update. At PU200 FastGraph took 1.433\,s, against
+4.442\,s for cuVS ($3.1\times$), 6.570\,s for FAISS ($4.6\times$), and 3.929\,s
+for GGNN ($2.7\times$), from two timed steps per method. All timings include
+fresh graph construction at each layer and, for the external libraries, the
+adapter costs described in Section~\ref{sec:gravnet-setup}.
+
+FastGraph, cuVS, FAISS, and CAGRA reached 100\% measured distance recall on
+the 33 audited queries per layer of each warmup event. GGNN's lowest audited
+layer recall was 96.74\%. Across nine reconstruction events per pileup level,
+the first four backends agreed in strict match efficiency at every level.
+GGNN differed at one level, matching eight of 12 selected particles at PU80
+against nine for the other backends.
+
+CAGRA was the slowest backend throughout, at 22.5\,s for a forward pass at
+PU40. It completed PU40--160 in the shared allocation before its 25-minute
+per-backend timeout, and a follow-up on a second node of the same GPU type
+measured 70.18\,s at PU200, about $216\times$ slower than FastGraph. A repeated
+reference run took 395.0\,ms on the follow-up node and 395.2\,ms on the
+original node.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.94\linewidth]{array-2026-11/gravnet-backend-forward.pdf}
+\caption{Model-forward latency for FastGraph and four external libraries
+(eight timed events per point, log scale). The open square at PU200 marks
+the CAGRA follow-up on a second node. Both allocations used an A100
+80\,GB PCIe with 100 MPS units.
+External timings include the adapter setup and validation in
+Section~\ref{sec:gravnet-setup}. Table~\ref{tab:gravnet-backends} reports
+recall from the untimed layer audits.}
+\label{fig:gravnet-backends}
+\end{figure}
+
+Sampled device-memory peaks were similar across backends, with the largest
+difference on the FAISS forward pass at PU40 (Section~\ref{sec:memory}).
+
+\subsection{Standalone search on learned GravNet coordinates}
+\label{sec:fixed-learned}
+
+To measure search separately from the rest of the model, we gave identical
+learned coordinates to each backend. The timer starts after adapter and view
+creation and includes index build and query. FastGraph had the lowest median
+time on all four tensors, with speedups of 3.7--11.2$\times$ over cuVS brute
+force, 9.3--17.2$\times$ over FAISS, and 6.4--10.7$\times$ over GGNN at its
+fastest tested setting. FastGraph and cuVS both reached 100\% distance recall
+on 129 audited queries per tensor. CAGRA's cost is dominated by index
+construction: on the PU200 layer-1 tensor, even its fastest tested setting
+spent 16.38\,s of its 16.58\,s total building the index. For each approximate
+backend, the tested settings gave the same measured recall on a given tensor.
+Figure~\ref{fig:learned-build-query} shows the PU200 layer-1 comparison, and
+Table~\ref{tab:learned-build-query} gives all four tensors.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.94\linewidth]{array-2026-11/gravnet-learned-build-query.pdf}
+\caption{Fresh build-plus-query times on the same learned PU200 layer-1
+tensor (290,585 hits, $d{=}4$, $K{=}40$). Points show the median of three
+repetitions on a log time scale. Recall is measured on 129 sampled
+FP64-reference queries against all candidates. The fastest measured
+settings on this tensor were \texttt{itopk\_size}=64 for CAGRA and
+$\tau_{\rm query}=0.3$ for GGNN.}
+\label{fig:learned-build-query}
+\end{figure}
+
+\FloatBarrier
+
+\subsection{Effect of PCA indexing in GravNet}
+\label{sec:mbd-ablation}
+
+To isolate the effect of PCA orientation, we compare FastGraph with an
+axis-aligned control that bins along the first input coordinates. Both use three
+binning dimensions and evaluate distances in the full coordinates. The control
+already completed the PU200 forward pass in 0.395\,s, $8.1\times$ faster than
+cuVS in the shared run. PCA orientation reduced the median paired forward
+latency by a further 15.5--17.8\% across pileup levels, and the median
+training-step latency by 4.0--6.6\%. FastGraph was faster on all 495 matched
+forwards and all 40 matched steps (Figure~\ref{fig:gravnet-paired} and
+Table~\ref{tab:gravnet-paired} in \ref{app:pca-ablation}).
+
+Both methods reached 100\% distance recall in the audited layers and produced
+finite, nonzero gradients in the learned-coordinate transformations. Their
+strict match efficiency agreed at every pileup level for the 109--116 selected
+signal particles per level. At PU200 each matched 75 of 110 particles (68.2\%),
+and median purity differed by less than 0.01 percentage point. The sampled
+memory increases above the pre-call baseline differed by at most 2\,MiB.
+
+Instrumented counters show where the gain comes from. FastGraph evaluated fewer
+candidate distances in seven of the eight instrumented layer/event pairs
+(Figure~\ref{fig:learned-pruning}). In the exception, PU200 layer 4, it
+evaluated 10.2\% more candidates but visited 13.2\% fewer bins, and on that
+tensor wall time fell from 126.853 to 77.207\,ms in a separate timing run, so
+candidate counts alone understate search cost. Across ten captured events, the
+first three principal components retained median variance fractions of 99.75\%,
+94.41\%, 99.80\%, and 91.74\% in layers 1--4. The synthetic controls
+(Section~\ref{sec:synthetic}) show that variance concentration can affect
+search speed, but its contribution to the difference between workloads remains
+unresolved.
+
+\FloatBarrier
+
+\subsection{Event-preserving detector inputs}
+\label{sec:event-local-feature-controls}
+
+We next test the detector-feature inputs of Section~\ref{sec:event-local-setup}
+outside the model. Ratios are baseline time divided by FastGraph time, taken as
+a geometric mean over five disjoint cohorts, so values above one favor
+FastGraph.
+
+On raw $d{=}8$ and $d{=}10$ inputs, FastGraph was 19.1--46.4$\times$ faster than
+the axis-aligned control at one, four, and sixteen events. After
+standardization the control was faster, with FastGraph running at
+0.38--0.90$\times$ of its speed, and at $d{=}4$ all six exploratory intervals
+included parity (Figure~\ref{fig:detector-event-scaling}). Both methods reached
+100\% measured FP64 distance recall in all five cohorts. A separate detector
+prefix shows a matching change in variance structure: for the first million
+rows at $d{=}8$, the leading three components hold 99.64\% of the raw variance
+but 77.42\% after standardization (Section~\ref{sec:synthetic}).
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.94\linewidth]{array-2026-11/detector-event-scaling.pdf}
+\caption{Event-preserving detector-feature search at $K{=}40$ and
+three binning dimensions. Ratios above one favor FastGraph. Each ratio is a
+geometric mean of five paired cohort median-time ratios. Bars show
+exploratory pointwise 95\% Student-$t$ intervals on the log ratios
+across disjoint cohorts. Raw and standardized inputs define distinct
+distance metrics, each with its own FP64 reference.}
+\label{fig:detector-event-scaling}
+\end{figure}
+
+For the external libraries, cuVS and FAISS fell below 100\% recall in every
+cohort on the raw configurations and at standardized $d{=}4$, so we compare
+speed only at standardized $d{=}8$ and $d{=}10$, where all three methods reached
+100\% (Table~\ref{tab:event-external}).
+
+\begin{table}[!htbp]
+\centering
+\caption{Standardized event-preserving detector inputs at $K{=}40$. Each entry
+is the geometric mean over five disjoint cohorts of the baseline's median time
+divided by FastGraph's, so values above one favor FastGraph. All three methods
+reached 100\% measured FP64 distance recall in these configurations.}
+\label{tab:event-external}
+\small
+\begin{tabular}{rrrr}
+\toprule
+$d$ & Events per batch & vs cuVS BF & vs FAISS \\
+\midrule
+8  & 1  & 0.18 & 0.22 \\
+8  & 4  & 0.67 & 0.59 \\
+8  & 16 & 1.30 & 1.05 \\
+10 & 1  & 0.19 & 0.23 \\
+10 & 4  & 0.65 & 0.57 \\
+10 & 16 & 1.10 & 0.89 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At one and four events both libraries were faster than FastGraph: cuVS by
+5.2--5.4$\times$ at one event and 1.5$\times$ at four, and FAISS by
+4.4--4.6$\times$ and 1.7--1.8$\times$. At sixteen events FastGraph led cuVS by
+1.10--1.30$\times$ and was not separated from FAISS at $d{=}8$ ($1.05\times$,
+interval 0.94--1.17), but trailed FAISS at $d{=}10$ ($0.89\times$). The external
+adapters build and query one index per event serially, whereas FastGraph
+processes the whole batch in one call, so these ratios describe this batching
+protocol and not search throughput alone.
+
+Two $d{=}8$, $K{=}100$ panels evaluated all 183,451 queries of a single event,
+one for each metric. FastGraph reached 100\% measured FP64 distance recall in
+both. On the raw panel, cuVS and FAISS reached 99.916\% and 99.938\%, which
+reflects numerical differences between the GPU distance implementations and the
+direct FP64 reference. Both reached 100\% on the standardized panel. All 90 core
+detector inputs at $K{=}40$ completed across the tested backends.
+
+\FloatBarrier
+
+\subsection{Historical single-segment scaling}
 \label{sec:headline}
+
+The earlier detector sweep treats the first $N$ rows and $d$ columns of the
+simulated HGCAL-like recHits as a single segment, and we report it here at
+$N{=}5$\,M and $K{=}40$ (Figure~\ref{fig:headline_dim}). Across $d{=}2$--$10$,
+FastGraph was the fastest of the tested exact methods that work in any
+dimension, but how far ahead it was depended strongly on $d$. At $d{=}4$, the
+GravNet operating dimension, it led cuVS by only $1.13\times$ and FAISS by
+$2.35\times$, and it was level with CAGRA ($1.02\times$). The lead then widened
+quickly, to $4.96\times$ over cuVS at $d{=}6$ and 15.5--19.4$\times$ over cuVS at
+$d{=}7$--$10$, with 32--41$\times$ over FAISS and 13.6--16.9$\times$ over CAGRA in
+that range. This widening reflects FastGraph's runtime falling from 96.98\,s at
+$d{=}5$ to 8.32\,s at $d{=}7$ while the cuVS and FAISS times stay nearly flat.
+GGNN, which is approximate, was faster than FastGraph by 2.0--4.5$\times$ at
+$d{=}2$--$6$ and slower from $d{=}7$ on, where FastGraph led by 1.4--1.8$\times$.
+Because each added column also adds a particular stored feature, this sweep
+cannot separate dimension from feature identity and scale
+(Section~\ref{sec:synthetic}), and recall was not measured for these timings.
+A size scan at $d{=}3$ and $8$ and a sweep over $K\in\{10,40,100\}$ show the same
+pattern (\ref{app:historical-sweeps}).
 
 \begin{figure}[!htbp]
 \centering
@@ -778,152 +970,74 @@ headline timing campaign.
   6  & 10.71$\times$ & 4.96$\times$  & 4.47$\times$  & 0.50$\times$ \\
   7  & 37.17$\times$ & 17.52$\times$ & 15.24$\times$ & 1.57$\times$ \\
   8  & 41.23$\times$ & 19.41$\times$ & 16.88$\times$ & 1.81$\times$ \\
-  9  & 35.68$\times$ & 17.13$\times$ & 14.79$\times$ & 1.59$\times$ \\
+  9  & 35.68$\times$ & 17.13$\times$ & 14.79$\times$ & 1.58$\times$ \\
   10 & 32.36$\times$ & 15.55$\times$ & 13.56$\times$ & 1.44$\times$ \\
   \midrule
   geo. & 10.4$\times$ & 5.0$\times$ & 4.4$\times$ & 0.64$\times$ \\
   \bottomrule
   \end{tabular}
   \end{minipage}
-  \caption{Headline benchmark on detector data at $N{=}5$\,M, $k{=}40$.
-  Left: dimensional scaling of wall-clock time. FastGraph is the
-  fastest among the tested dimension-general exact GPU baselines across
-  the full $d{=}2$--$10$ range.
-  Right: speedups of FastGraph over each backend at the same operating
-  point. FAISS and cuVS BF are exact; CAGRA-nnd and GGNN are approximate
+  \caption{Historical single-segment detector-feature stress test at
+  $N{=}5$\,M, $K{=}40$.
+  The left panel shows build-plus-query wall time by dimension.
+  FastGraph is the fastest of the tested dimension-general exact methods
+  across $d{=}2$--$10$. The right panel divides each backend's time by
+  the FastGraph time at the same operating point.
+  FAISS and cuVS BF are exact. CAGRA-nnd and GGNN are approximate
   baselines. Recall was not measured for these timed configurations;
   Section~\ref{sec:recall} reports a separate diagnostic experiment.}
   \label{fig:headline_dim}
 \end{figure}
 
-The right-hand table in Figure~\ref{fig:headline_dim} reports the cross-method speedups
-of FastGraph at the headline operating point. FastGraph is the fastest
-among the tested dimension-general \emph{exact} GPU $k$NN baselines at every dimension we measure
-and has a \geoCagra\ geomean advantage over the approximate
-CAGRA-NN-Descent build. The GGNN approximate baseline does win on raw
-wall-clock at low $d$. Section~\ref{sec:recall} reports recall separately
-for the available diagnostic configurations; these do not establish a
-matched-quality comparison for the headline timings. The relative
-advantage is widest at $d{=}7$--$10$. Geomean across $d{=}2$--$10$ at this
-operating point is \geoFaiss\ over FAISS, \geoCuvs\ over cuVS BF
-(the strongest exact GPU baseline), and \geoCagra\ over
-CAGRA-NN-Descent. Section~\ref{sec:mbd-ablation} separately reports
-the internal axis-aligned ablation that motivated the PCA-subspace
-design; the headline table therefore reports only the PCA-subspace
-method.
-
-FastGraph's runtime drops markedly from $d{=}5$ through $d{=}7$,
-while FAISS and cuVS BF remain approximately flat across the measured
-dimensional range. The wider speedup therefore comes primarily from
-faster FastGraph execution, rather than increasing brute-force timings.
-Because each successive $d$ appends a specific stored feature column,
-this change cannot be attributed to dimensionality or PCA anisotropy
-alone without feature-subset and normalization controls.
-
-\subsection{Dataset-size scaling}
-
-Figure~\ref{fig:size_scaling} reports dataset-size scaling at fixed
-$k{=}40$ for $d{=}3$ and $d{=}8$ on the common five-point
-\texttt{mps:100} grid. Separation is strongest in the PCA-favorable
-regime.
-
-\begin{figure}[!htbp]
-\centering
-  \begin{minipage}{0.49\textwidth}
-  \centering
-  \includegraphics[width=\linewidth]{gpu_fgc_speedup_d3_all_algorithms.pdf}
-  \end{minipage}
-  \hfill
-  \begin{minipage}{0.49\textwidth}
-  \centering
-  \includegraphics[width=\linewidth]{gpu_fgc_speedup_d8_gpu.pdf}
-  \end{minipage}
-  \caption{Dataset-size scaling on HGCAL at $k{=}40$ for $d{=}3$
-  (left) and $d{=}8$ (right). FastGraph maintains a speed advantage
-  over exact baselines most clearly in the higher-dimensional
-  PCA-favorable regime.}
-  \label{fig:size_scaling}
-\end{figure}
-
-Figure~\ref{fig:k_comparison} checks that the headline dimensional
-trend is not an artifact of the single $k{=}40$ operating point.
-Across $k\in\{10,40,100\}$, the low-dimensional constant-factor
-regime and the larger $d{\geq}6$ speedups remain visible.
-
-\begin{figure}[!htbp]
-\centering
-  \includegraphics[width=0.95\textwidth]{gpu_fgc_k_comparison_1M_d2-10_all_algorithms.pdf}
-  \caption{Wall-clock at $N{=}1$\,M for $k\in\{10, 40, 100\}$ across
-  the full dimensional range. The qualitative pattern of
-  Figure~\ref{fig:headline_dim} is preserved across $k$.}
-  \label{fig:k_comparison}
-\end{figure}
-
-\subsection{Controlled synthetic benchmarks}
-\label{sec:synthetic}
-
-On isotropic Gaussian $\mathcal{N}(0, I_d)$ data, FastGraph wins
-decisively at low dimensions, while dense brute-force GPU matmul
-(cuVS BF) becomes competitive as $d$ grows. This is consistent with the
-algorithmic interpretation: the PCA step has no anisotropy to exploit
-on isotropic data, so the gain comes from ordinary cell-list pruning
-rather than from a favorable learned basis. At low $d$, cell-list
-pruning still dominates the dense $\mathcal{O}(N^2 d)$ matmul of
-the exact GPU baselines, giving FastGraph a $\spdSynthDthree$
-speedup over cuVS BF at $d{=}3$ and a $\spdSynthDfive$ speedup at
-$d{=}5$ (Table~\ref{tab:synth-dim}). As $d$ grows the number of
-neighboring cells grows combinatorially, the binning savings
-collapse, allowing dense matmul on a well-tuned BLAS path to overtake
-cell-list search. Figure~\ref{fig:synth_summary} shows the
-full dimensional sweep and two dataset-size scans at $d{=}3$ and $d{=}8$.
-
-\begin{figure}[!htbp]
-\centering
-  \includegraphics[width=0.95\textwidth]{synth_summary_gpu.pdf}
-  \caption{Controlled synthetic Gaussian benchmarks. Top:
-  dimensional scaling at $N{=}1$\,M, $k{=}40$. Bottom:
-  dataset-size scaling at $d{=}3$ and $d{=}8$, $k{=}40$.}
-  \label{fig:synth_summary}
-\end{figure}
+The default of $k{=}\mbdPCAdefault$ binning dimensions was the fastest setting at
+the reference cell $d{=}8$, $N{=}5$\,M, $K{=}40$
+(Table~\ref{tab:mbd-ablation}), taking 7.48\,s against 11.39, 11.58, and
+28.10\,s at $k{=}2$, 4, and 5. At matched $k$, FastGraph was
+8.6--30.5$\times$ faster than the axis control, and about $27\times$ faster when
+each method is compared at its own optimum. Changing $k$ trades grid size and
+enumeration cost against the tightness of the projected distance bounds, and the
+same kernel binary supports all four tested settings.
 
 \begin{table}[!htbp]
 \centering
-\caption{FastGraph speedup over GPU baselines on synthetic Gaussian
-$\mathcal{N}(0, I_d)$ data at $N{=}10^6$, $k{=}40$ (median of
-3 reps on the fixed-seed synthetic Gaussian benchmark set used
-for this figure). The HGCAL detector-data wins at $d \geq 6$
-(Figure~\ref{fig:headline_dim}) are not reproduced on isotropic
-data, showing that the detector-data result does not follow from
-dimensionality and cell-list binning alone.}
-\label{tab:synth-dim}
-\begin{tabular}{lrrr}
+\caption{Effect of the binning subspace size $k$ on FastGraph
+wall-clock at $d{=}8$, $N{=}5$\,M, $K{=}40$, median of
+three repetitions. The axis control is fastest at $k{=}\mbdOptAxis$.
+FastGraph is fastest at $k{=}\mbdOptPCA$, the default used in the paper.
+Each time ratio divides the axis-control time by the FastGraph time.}
+\label{tab:mbd-ablation}
+\small
+\begin{tabular}{cccc}
 \toprule
-$d$ & vs cuVS BF & vs FAISS-GPU & vs CAGRA-nnd \\
+$k$ (bin dims) & Axis control (s) & FastGraph (s) & Time ratio \\
 \midrule
-3 & 55.2$\times$ & 108.6$\times$ & 205.8$\times$ \\
-5 &  4.8$\times$ &   9.4$\times$ &  18.0$\times$ \\
-7 &  0.8$\times$ &   1.7$\times$ &   3.2$\times$ \\
+2 & 199.37 & 11.39 & 17.5$\times$ \\
+3 & 204.65 &  \textbf{7.48} & \textbf{27.4}$\times$ \\
+4 & 353.78 & 11.58 & 30.5$\times$ \\
+5 & 242.90 & 28.10 &  8.6$\times$ \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-The implication for the headline claim is narrower: the HGCAL detector
-wins at $d{=}6$--$10$ (Section~\ref{sec:headline}) are consistent with
-PCA exploiting structure absent from isotropic synthetic data, but the
-current feature-prefix experiment does not isolate dimensionality,
-feature identity, units, and anisotropy from one another.
+\FloatBarrier
 
-The supplementary covariance controls vary the fraction of variance in
-the leading three components while retaining full-coordinate Euclidean
-distance evaluation. At $N{=}10^6$, $K{=}40$, and three binning dimensions,
-the $d{=}8$ case with 99\% top-three variance takes about 0.300\,s and is
-21.74--22.81$\times$ faster than cuVS across three independent seeds.
-Reducing the concentration to 90\% increases the time to 1.383\,s and
-reduces the observed advantage to 4.76--4.91$\times$.
-Isotropic $d{=}10$ inputs instead take 12.389\,s, about
-1.86$\times$ slower than cuVS. Equal-trace isotropic controls retain
-this unfavorable behavior: covariance concentration, rather than overall
-variance magnitude alone, is material to the observed advantage.
+\subsection{Controlled synthetic benchmarks}
+\label{sec:synthetic}
+
+The synthetic controls separate input geometry from dimension. To test how much
+the speedup depends on where the variance lies, we held $d{=}8$, $N{=}10^6$, and
+$K{=}40$ fixed and varied the share of variance in the first three principal
+components (Table~\ref{tab:covariance-controls}). FastGraph was $22.21\times$
+faster than cuVS brute force when those components held 99\% of the variance,
+$4.82\times$ faster when they held 90\%, and slightly slower on isotropic input
+($0.93\times$ at $d{=}8$ and $0.53\times$ at $d{=}10$). The pattern was stable
+across three independent seeds, with $d{=}8$ speedups of 21.74--22.81$\times$ at
+99\% and 4.76--4.91$\times$ at 90\%, and an equal-trace control run on one seed
+preserved it, so total variance alone does not explain it. Pruning counters point
+to the mechanism: on the concentrated $d{=}8$ input, PCA evaluated 2.35\% of
+eligible non-self pairs, against 9.56\% for axis binning, whereas variance
+outside the three indexed dimensions can force the search to visit more bins.
+Counter-instrumented timings are excluded from the latency comparisons.
 
 \begin{table}[!htbp]
 \centering
@@ -948,490 +1062,456 @@ Isotropic Gaussian & 10 & 12.389 & 0.53 & 0.53--0.54 \\
 \end{tabular}
 \end{table}
 
-The numerical detector-feature controls further expose the dependence on
-the specified metric. For the first million rows at $d{=}8$, the leading
-three components capture 99.64\% of the raw variance but 77.42\% after
-per-column standardization. FastGraph takes 0.451\,s on the raw input
-(14.23$\times$ faster than cuVS), versus 13.982\,s after standardization
-(about 1.96$\times$ slower). These are separate metrics, each with its own
-reference neighbors, not alternative implementations of the same graph.
-They use one detector prefix with three timing repetitions and do not
-provide an across-input confidence interval. Unknown physical feature
-semantics and their relation to learned coordinates remain unresolved.
+A separate fixed-seed isotropic Gaussian sweep shows the same dependence on
+dimension (Table~\ref{tab:synth-dim} and Figure~\ref{fig:synth_summary}).
+FastGraph was \spdSynthDthree{} faster than cuVS at $d{=}3$ and \spdSynthDfive{}
+faster at $d{=}5$. At $d{=}7$ cuVS was faster ($0.85\times$), although FastGraph
+remained $1.7\times$ faster than FAISS and $3.2\times$ faster than CAGRA.
 
-Diagnostic counters independently support the pruning explanation.
-On the concentrated $d{=}8$, million-point synthetic input, PCA evaluates
-2.35\% of eligible non-self pairs, versus 9.56\% for axis binning.
-For the raw detector prefix the corresponding PCA fraction is 3.75\%,
-rising to 89.05\% after standardization. Instrumented counter timings are
-excluded from the latency comparisons. Selected bin/PCA-sample ablations
-remain exploratory one-seed comparisons; their fastest measured settings
-are not an independently validated universal optimum.
+\begin{figure}[!htbp]
+\centering
+  \includegraphics[width=0.95\textwidth]{synth_summary_gpu.pdf}
+  \caption{Fixed-seed isotropic Gaussian benchmarks. The upper panel
+  varies dimension at $N{=}1$\,M, $K{=}40$. The lower panels vary input
+  size at $d{=}3$ and $d{=}8$, with $K{=}40$.}
+  \label{fig:synth_summary}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering
+\caption{FastGraph speedup over GPU baselines on synthetic Gaussian
+$\mathcal{N}(0,I_d)$ data at $N{=}10^6$, $K{=}40$. Each entry
+divides a baseline's median time by FastGraph's median time over
+three repetitions on the fixed-seed input. cuVS overtakes FastGraph
+at $d{=}7$ in this comparison.}
+\label{tab:synth-dim}
+\begin{tabular}{lrrr}
+\toprule
+$d$ & vs cuVS BF & vs FAISS-GPU & vs CAGRA-nnd \\
+\midrule
+3 & 55.0$\times$ & 108.3$\times$ & 208.7$\times$ \\
+5 &  4.8$\times$ &   9.4$\times$ &  17.9$\times$ \\
+7 & 0.85$\times$ &   1.7$\times$ &   3.2$\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The detector features behave differently from isotropic data. The historical
+speedups at $d{=}6$--$10$ (Section~\ref{sec:headline}) are consistent with PCA
+exploiting structure that isotropic data lacks, but the feature-prefix
+experiment does not separate dimension, feature identity, units, and
+anisotropy. For the first million rows at $d{=}8$, the leading three components
+hold 99.64\% of the raw variance but 77.42\% after per-column standardization,
+and the fraction of eligible pairs PCA evaluates rises from 3.75\% to 89.05\%.
+FastGraph took 0.451\,s on the raw input ($14.23\times$ faster than cuVS, which
+did not reach full measured FP64 recall on the raw prefix,
+Section~\ref{sec:recall}) and 13.982\,s after standardization, where it is about
+$1.96\times$ slower than cuVS. These are different metrics with separate
+reference neighbors, not two implementations of the same graph. They use one
+detector prefix and three timing repetitions, so they carry no across-input
+interval; Section~\ref{sec:event-local-feature-controls} tests the sensitivity
+across separate cohorts.
+
+\FloatBarrier
 
 \subsection{Memory footprint}
 \label{sec:memory}
 
+Inside GravNet, memory does not separate the backends. At PU200 the sampled
+device-wide peaks for FastGraph were 6.467\,GiB for a forward pass and
+18.285\,GiB for a training step, within about 3\% of cuVS (6.514 and
+18.445\,GiB) and FAISS (6.641 and 18.420\,GiB), and CAGRA and GGNN were also
+within 3\% (Table~\ref{tab:gravnet-memory}). The largest difference among the
+model runs was the FAISS forward pass at PU40, which peaked at 4.455\,GiB
+against 2.95--3.03\,GiB for the other backends, with fresh scratch resources
+active.
+
+As a standalone primitive, FastGraph is less frugal. At $N{=}5$\,M, $d{=}3$, and
+$K{=}40$ it retained 5.15\,GiB above baseline after the call, more than any other
+backend (1.58--2.82\,GiB), of which 2.24\,GiB is the int64 indices and float32
+distances it returns (Figure~\ref{fig:memory_footprint}). In an independent
+sampling process on the $d{=}8$, $N{=}10^6$, $K{=}40$ concentrated synthetic
+case, absolute peak memory was 2.379\,GiB for FastGraph, 4.010\,GiB for FAISS,
+and 2.022\,GiB for cuVS BF, with baselines of 1.332, 1.268, and 1.270\,GiB.
+These are device-wide sampled peaks that include allocator state, and sampling
+can miss brief allocations. They supplement rather than replace the historical
+post-call measurement.
+
 \begin{figure}[!htbp]
 \centering
   \includegraphics[width=0.95\textwidth]{memory_footprint.pdf}
-  \caption{Post-call GPU memory at $d{=}3$, $k{=}40$. Each value is
+  \caption{Post-call GPU memory at $d{=}3$, $K{=}40$. Each value is
   the change in device-wide NVML used memory between a pre-call baseline
   and a synchronized post-call sample while the caller still holds the
   backend's outputs. Values include live outputs plus allocator and index
-  state; they are not transient peak-workspace measurements.}
+  state; they are not transient peak-workspace measurements. Several external
+  backends held the Python GIL during the call, which prevented reliable
+  peak sampling by an in-process poller.}
   \label{fig:memory_footprint}
 \end{figure}
-
-The runtime advantage must be considered alongside storage costs.
-At $N{=}5$\,M, $d{=}3$, $k{=}40$, the synchronized post-call delta is
-about $5.15$\,GiB for FastGraph versus $1.58$--$2.82$\,GiB for the other
-backends. FastGraph returns int64 indices and float32 distances, whose
-$N{\times}k$ tensors alone occupy about $2.24$\,GiB ($2.40$\,GB) at this point; the
-remainder includes live tensors and allocator state retained after the
-call. CAGRA and GGNN return different output representations, so this is
-an as-used resident-footprint comparison rather than an output-normalized
-workspace comparison.
-
-These values depend on the returned representation as well as the
-search method. The plot reports each backend at the configuration used elsewhere in
-this paper. FAISS-GPU \texttt{IndexFlatL2} is exact; cuVS BF is
-exact. CAGRA-nn-descent and GGNN are approximate, and recall is not
-measured for these timed configurations. We report the memory each
-backend uses \emph{as benchmarked}; the output and index representations
-differ, so this is not an output- or quality-normalized workspace comparison.
-
-The measurement itself also limits the interpretation: memory is reported
-from synchronized before/after NVML samples. A
-Python-thread poller was also recorded, but several external backends hold
-the Python GIL and starve that poller during the call; those transient
-samples are therefore excluded rather than presented as comparable peak
-measurements.
-
-The supplementary study instead uses an independent NVML sampling process
-and records absolute peaks as well as the pre-call baseline and delta.
-On the $d{=}8$, $N{=}10^6$, $K{=}40$ concentrated synthetic case, sampled
-absolute peak memory is 2.379\,GiB for PCA-FastGraph, 2.338\,GiB for the
-axis control, 4.010\,GiB for FAISS, and 2.022\,GiB for cuVS BF. Their
-respective baselines are 1.332, 1.268, 1.268, and 1.270\,GiB. These are
-as-used device-wide sampled peaks, including allocator state; sampling
-can miss brief allocations. They supplement rather than replace the
-historical post-call measurement in Figure~\ref{fig:memory_footprint}.
-
-\subsection{Binning dimensionality ablation}
-\label{sec:mbd-ablation}
-
-The binning subspace size $k$ (\texttt{max\_bin\_dims}) is the most
-important FastGraph hyperparameter. We set the default to
-$k{=}\mbdPCAdefault$ because it is the fastest PCA-subspace setting at
-the reference cell $d{=}8$, $N{=}5$\,M, $k_{\text{nn}}{=}40$.
-Table~\ref{tab:mbd-ablation} compares this choice with the
-axis-aligned cell list over the evaluated kernel surface
-$k \in \{2,3,4,5\}$, using medians over three repetitions.
-
-\begin{table}[!htbp]
-\centering
-\caption{Effect of the binning subspace size $k$ on FastGraph
-wall-clock at $d{=}8$, $N{=}5$\,M, $k_{\text{nn}}{=}40$, median of
-three repetitions. The axis-aligned variant's optimum within
-the evaluated kernel surface is $k{=}\mbdOptAxis$; the PCA-subspace
-variant's runtime optimum, and therefore the default used in the
-paper, is $k{=}\mbdOptPCA$.}
-\label{tab:mbd-ablation}
-\small
-\begin{tabular}{cccc}
-\toprule
-$k$ (bin dims) & axis (s) & PCA (s) & Speedup (axis/PCA time) \\
-\midrule
-2 & 199.37 & 11.39 & 17.5$\times$ \\
-3 & 204.65 &  \textbf{7.48} & \textbf{27.4}$\times$ \\
-4 & 353.78 & 11.58 & 30.6$\times$ \\
-5 & 242.90 & 28.10 &  8.6$\times$ \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Both variants are non-monotonic in $k$, but their optima differ: the
-axis-aligned cell list is fastest at $k{=}\mbdOptAxis$, while the
-PCA-subspace variant is fastest at $k{=}\mbdOptPCA$. The largest
-matched-$k$ speedup occurs at $k{=}4$, but $k{=}3$ is the setting used
-by FastGraph because it minimizes the PCA-subspace wall-clock. Across
-the sweep, PCA-subspace binning is $8.6$--$30.6\times$ faster at
-matched $k$, and comparing each variant at its own optimum gives a
-\fgcVanillaBestPCAfactor\ speedup.
-
-We expose $k$ as a user-facing hyperparameter rather than hard-coding
-it: changing $k$ trades grid size and enumeration cost against the
-tightness of projected distance bounds, and the same kernel binary
-supports all four instantiations. The default
-$k{=}\mbdPCAdefault$ is HGCAL-tuned and should be revalidated when
-deploying FastGraph on datasets with different intrinsic dimension.
 
 \subsection{Three-dimensional baseline: CLOVER head-to-head}
 \label{sec:clover}
 
-CLOVER~\cite{kamel2025clover} provides a direct comparison with a
-3D-only exact-GPU $k$NN method. Its released implementation requires
-$d=3$; we compare it with FastGraph on the first three stored HGCAL
-feature columns and on two synthetic distributions. The HGCAL column
-semantics are unavailable, so these inputs are treated as numerical
-feature triples rather than identified physical spatial coordinates.
+CLOVER~\cite{kamel2025clover} is a 3D-only exact GPU $k$NN method whose released
+implementation requires $d{=}3$, so $d{=}3$ is the only dimension at which a
+direct comparison is possible. Figure~\ref{fig:clover_d3} compares it with
+FastGraph on the first three stored HGCAL feature columns and on two synthetic
+distributions. The source schema in Section~\ref{sec:event-local-setup}
+identifies this numerical triple as energy, pseudorapidity, and a track
+indicator; the spatial $(x,y,z)$ coordinates occupy columns 6--8.
 
 \begin{figure}[!htbp]
 \centering
   \includegraphics[width=0.9\textwidth]{clover_headtohead_d3.pdf}
-  \caption{FastGraph vs CLOVER at $d{=}3$, $k{=}40$, across three
-  data distributions: HGCAL recHits (left), synthetic Gaussian
-  $\mathcal{N}(0, I_3)$ (center), synthetic uniform on $[0,1]^3$
-  (right). CLOVER is only implemented for $D{=}3$, so $d{=}3$ is the
-  only dimensionality at which a direct comparison is possible.}
+  \caption{FastGraph and CLOVER at $d{=}3$, $K{=}40$ on the first
+  three stored detector features (energy, pseudorapidity, and track
+  indicator, left), a synthetic Gaussian $\mathcal{N}(0,I_3)$
+  (center), and a uniform cube $[0,1]^3$ (right).}
   \label{fig:clover_d3}
 \end{figure}
 
-The result splits along the structure of the input distribution.
-On uniform-cube data, where bin occupancy is comparatively regular,
-FastGraph is 5--8$\times$ faster than CLOVER hubs.
-On isotropic Gaussian data the two methods are within roughly a
-factor of two. On anisotropic HGCAL recHits, CLOVER's hubs index is
-much faster at $d{=}3$: with the default $k_{\rm bin}{=}3$,
-FastGraph short-circuits to the ordinary axis-aligned cell-list path,
-while CLOVER uses a 3D density-adaptive spatio-graph. This is a
-favorable regime for CLOVER and a limitation of FastGraph's
-axis-aligned control, which bypasses PCA at $d{=}3$.
+The result splits along the structure of the input. On uniform-cube data, where
+bin occupancy is comparatively regular, FastGraph is 5--8$\times$ faster than
+CLOVER hubs, and on isotropic Gaussian data the two methods are within roughly a
+factor of two. On the HGCAL features CLOVER was far faster: 23.2--104.1$\times$
+across $N{=}0.1$--5\,M, or 1.623\,s against 168.971\,s at 5\,M, from one
+recorded CLOVER timing per size and three FastGraph repetitions. At $d{=}3$ with
+the default binning dimension, FastGraph falls back to the ordinary axis-aligned
+cell-list path and bypasses PCA, whereas CLOVER uses a 3D density-adaptive
+spatio-graph. This is a favorable regime for CLOVER and a limitation of
+FastGraph's cell-list fallback.
 
-The deployment regime targeted by FastGraph is the \emph{learned latent
-space} of a dynamic-graph network.
-The original GravNet formulation uses a four-dimensional learned space
-for neighbor construction~\cite{Qasim2019GravNet}; this work evaluates
-that point and nearby low-to-moderate dimensions through $d{=}10$.
-CLOVER, LBVH-kNN, and the RT-core methods considered here do not provide
-a released $d \geq 4$ implementation for a direct comparison.
+CLOVER, LBVH-kNN, and the RT-core methods considered here do not provide a
+released $d \geq 4$ implementation, so no direct comparison exists at the
+GravNet operating point.
 
-\subsection{Recall evaluation}
+\subsection{Recall results}
 \label{sec:recall}
 
-We use an archived broad recall sweep against a brute-force reference on
-HGCAL data up to $N{=}5\times 10^5$. This diagnostic invokes the
-axis-aligned \texttt{binned\_select\_knn} control rather than the PCA wrapper.
-Its CAGRA rows use the default graph build and \texttt{itopk\_size}=512;
-its GGNN rows use $\tau_{\text{query}}=0.8$. This archived experiment is
-separate from the headline timing campaign, which uses CAGRA--NN-Descent.
-We use these archived outputs only to report recall; none of their timing
-values enters the performance comparisons.
+The distance-recall criterion and the structural and multiset checks are defined
+in Section~\ref{sec:recall-def}. FastGraph is validated with the released
+\texttt{binned\_select\_knn\_pca} entry point. Dedicated GPU tests compare each
+query's full sorted distance multiset with an element-wise FP32 brute-force
+reference. The Gaussian inputs use $d=4,5,8,10$, $K=16,40,128$, and up to 8,000
+points, and they also exercise random PCA subsampling and a three-segment
+\texttt{row\_splits} input. All tested indices are valid, unique, and
+segment-local; returned distances match recomputed distances, and every distance
+multiset matches brute force within the test tolerances
+(\ref{app:recall-tolerances}). These finite tests validate the exercised
+configurations, not all FP32 inputs.
 
-Because multiple recHits can have tied distances in the selected feature
-space, neighbor indices are not unique.
-We use \emph{distance-based recall}, counting a predicted neighbor as correct
-when its squared distance $\widehat{D}_{v,j}$ satisfies
-\[
- \widehat{D}_{v,j} \le (1+10^{-4})D_{v,(K)}+10^{-10},
-\]
-where $D_{v,(K)}$ is the $K$-th brute-force squared distance, including
-self. Recall is the fraction of the $NK$ returned entries satisfying
-this threshold. FastGraph and its reference use element-wise squared
-$\ell_2$ distances, which avoid the cancellation that can affect coincident-hit
-cases under the BLAS expansion. FAISS-GPU \texttt{IndexFlatL2} is exact under
-its own L2 kernel and is shown as such. Exactness here means satisfying the
-fixed distance criterion, not producing a unique graph topology when ties are
-present.
+Supplementary tests of FastGraph cover duplicates, near ties, extreme scales,
+projection and bin boundaries, synthetic segments, and detector-feature
+prefixes. Detector prefixes through $N{=}32{,}768$ use a full FP64 reference,
+and million-point cases use 512 sampled queries plus segment starts, each
+searched against all eligible candidates. FastGraph passed the strict
+distance-multiset checks on these inputs. Fixed-neighbor backward diagnostics
+have maximum gradient discrepancy $1.4\times10^{-9}$; these are bounded tests
+rather than trained-model accuracy or bitwise-determinism results.
 
-At the common representative cell, the FastGraph axis control attains recall
-$=1.0$, while neither approximate backend reaches exact recall at its recorded
-highest-quality setting. Table~\ref{tab:recall} reports means over the three
-repetitions of that cell. We do not report a cross-grid mean because the
-archived default-build CAGRA data cover $d=2$--$7$, whereas the GGNN and
-FastGraph data extend through $d=10$.
+The external libraries differ. The supplementary CAGRA--NN-Descent and GGNN runs
+pair recall and build-plus-query time for the same outputs and settings, and
+their recorded distance recalls span approximately 0.999951--1 and
+0.589908--1, respectively. These settings differ from those in the historical
+single-segment runs. FAISS and cuVS BF also show numerical differences from the
+direct FP64 reference on raw million-point detector prefixes, with lowest
+measured distance recalls of about 0.990107 and 0.988353. The harness's success
+flag for external backends checks structural validity and does not require full
+FP64-reference recall, whereas FastGraph additionally receives strict
+distance-multiset and returned-distance checks. Algorithmic exactness,
+structural success, and numerical agreement with this reference are therefore
+reported separately.
 
-\begin{table}[!htbp]
-\centering
-\caption{Distance-based recall at $d{=}3$, $N{=}5\times10^5$,
-$K{=}40$. CAGRA uses its default graph build with
-\texttt{itopk\_size}=512; GGNN uses $\tau_{\text{query}}=0.8$.
-Values are means over three repetitions.}
-\label{tab:recall}
-\small
-\begin{tabular}{lc}
-\toprule
-Method & distance-based recall \\
-\midrule
-FastGraph axis control (exact) & $1.000$ \\
-FAISS-GPU \texttt{IndexFlatL2} (exact) & $1.000$ \\
-CAGRA, default build (approximate) & $0.818$ \\
-GGNN (approximate) & $0.410$ \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-These values establish the quality gap only in the recorded diagnostic
-configurations. They do not measure recall for the headline timing campaign.
-
-The PCA path is validated separately with the released
-\texttt{binned\_select\_knn\_pca} entry point. Dedicated GPU tests compare
-the complete sorted distance multiset returned for every query with an
-element-wise FP32 brute-force reference on seeded Gaussian inputs at $d\in\{4,5,8,10\}$,
-$K\in\{16,40,128\}$, and $N$ up to 8,000. They also exercise random PCA
-subsampling and a three-segment \texttt{row\_splits} input. All tested
-indices are valid, unique, and segment-local; returned distances match
-recomputed distances, and every distance multiset matches brute force within
-the test tolerances. Returned versus recomputed squared distances use
-\texttt{atol}=$10^{-6}$ and \texttt{rtol}=$10^{-5}$; sorted distance
-multisets versus brute force use \texttt{atol}=$10^{-6}$ and
-\texttt{rtol}=$10^{-3}$. Each comparison requires
-$|a-b|\le\texttt{atol}+\texttt{rtol}|b|$, with $b$ the reference value.
-These finite tests validate the exercised configurations, not all FP32 inputs.
-
-Supplementary tests extend the PCA path to duplicates, near ties, extreme
-scales, projection/bin boundaries, synthetic segments, and detector-feature
-prefixes. Detector prefixes through $N{=}32{,}768$ use a full FP64 reference;
-million-point cases use 512 sampled queries plus segment starts, each
-searched against all eligible candidates. Every recorded PCA/axis comparison passes its strict
-distance-multiset checks. Fixed-neighbor backward diagnostics have maximum
-gradient discrepancy $1.4\times10^{-9}$; these are bounded tests rather
-than trained-model accuracy or bitwise-determinism results.
-
-The same outputs/settings now have paired recall and build-plus-query
-measurements for CAGRA--NN-Descent and GGNN on these supplementary inputs.
-Their recorded distance recalls span approximately 0.999951--1 and
-0.589908--1, respectively. These settings do not retroactively determine
-the recall of the historical headline runs. FAISS and cuVS BF also show
-numerical differences from the direct FP64 reference on raw million-point
-detector prefixes: their lowest measured distance recalls are about
-0.990107 and 0.988353. The harness's success flag for external backends
-checks structural validity; it does not require full FP64-reference recall.
-FGC additionally receives strict distance-multiset and returned-distance
-checks. Algorithmic exactness, structural success, and numerical agreement
-with this reference are therefore reported separately.
-
-\begin{figure}[!htbp]
-\centering
-  \includegraphics[width=0.68\textwidth]{recall_exactness_proof.pdf}
-  \caption{Distance-based recall at the representative HGCAL diagnostic cell
-  $d{=}3$, $N{=}5\times10^5$, $K{=}40$. FastGraph and FAISS-GPU satisfy their
-  exact distance conventions; the approximate results use default-build CAGRA
-  with \texttt{itopk\_size}=512 and GGNN with
-  $\tau_{\text{query}}=0.8$. This figure reports recall only.}
-  \label{fig:recall_eval}
-\end{figure}
-
-% Keep the recall figure with its evaluation before the integration discussion.
 \FloatBarrier
-\subsection{Connection to calorimeter reconstruction}
-\label{sec:physics-connection}
-
-GravNet-style layers~\cite{Qasim2019GravNet} construct a fresh kNN
-graph in a learned latent space at every forward pass, so the
-kNN substrate is on the gradient path of every training step.
-FastGraph provides an implementation path into this setting through \texttt{GravNetOp}, a
-PyTorch module that wraps coordinate transformation, kNN graph
-construction (via the opt-in \texttt{use\_pca=True} PCA-subspace path of
-Section~\ref{sec:method}), and message passing into a single
-autograd-compatible operation. Gradients flow through the selected
-distances and the input coordinates; the discrete neighbor indices
-and the per-call projection $V_k$ are held fixed across each
-forward--backward pair so that graph selection is consistent within the
-pair; atomic gradient accumulation is not guaranteed to be bitwise
-deterministic.
-
-Within the reconstruction chain described in the Introduction, this
-operation supplies neighborhoods for hit-feature aggregation. The later
-assignment of hits to showers and the inference of particle properties
-remain tasks of the trained network and its reconstruction procedure.
-FastGraph changes how the specified neighborhoods are found, while
-retaining full-coordinate distance evaluation; it does not define a new
-shower-clustering objective. In particular, the million-point timing
-inputs are not individual collision events, and the separate segmented
-correctness tests are not event-batched performance measurements.
-The present evidence supports the cost of the search component on the
-reported inputs and its software integration, without demonstrating a
-change in shower separation, energy response, or event throughput.
 
 \section{Limitations}
 \label{sec:limitations}
 
-The detector-feature results establish a useful operating regime, but
-their interpretation depends on both the indexing geometry and the
-relationship of the benchmark to reconstruction. Both FastGraph and
-its axis-aligned ablation bound the grid at
-$n_{\text{bins}}^{k}$ for a small binning dimension $k$, independent of input
-dimension $d$. FastGraph uses a data-adaptive orthonormal basis rather than
-tying the grid to a fixed set of input columns. In exact arithmetic this
-avoids privileging the first input columns as binning axes; the sampled
-finite-precision fit need not be bitwise invariant under column
-permutations. PCA is not
-invariant to rescaling individual features: their units and preprocessing
-change the covariance and therefore the selected subspace. The method
-still requires a small $k$ to keep the grid tractable.
+FastGraph requires a small binning dimension to keep the cell grid
+tractable. PCA chooses the binning directions, and orthonormality
+supplies the distance bound in real arithmetic. Sampling and FP32
+arithmetic can affect the fitted basis. Feature scaling changes the
+covariance.
+The detector-input results in
+Section~\ref{sec:event-local-feature-controls} show the sensitivity of the index
+to feature scaling. On isotropic synthetic inputs, full-distance matrix
+multiplication can outperform the cell list as pruning weakens.
+PCA fitting and projection add setup costs to each call. This study
+covers $d\leq10$ on one A100 GPU per run. Higher-dimensional, distributed,
+and other hardware regimes are outside its scope. At $d{=}3$ the default
+binning dimension makes FastGraph fall back to the axis-aligned cell list,
+which bypasses PCA, and CLOVER was up to $104\times$ faster than FastGraph on
+the first three detector features (Section~\ref{sec:clover}).
 
-For a given metric, pruning is most useful when projected separations
-provide informative bounds on full-space distances. Its effectiveness
-therefore depends on how much variation the leading components capture.
-On the detector-feature matrix used here, FastGraph's
-PCA-subspace binning is substantially
-faster than axis-aligned cell lists (Section~\ref{sec:mbd-ablation},
-geomean speedups in Section~\ref{sec:headline}). On isotropic data, the
-leading subspace is an arbitrary orthonormal $k$-dimensional projection and FastGraph
-has no preferred principal directions to exploit; in that regime
-FastGraph outperforms dense GPU brute force
-only while the cell-list pruning advantage outweighs the constant
-factor of an optimized BLAS \texttt{gemm}. Section~\ref{sec:synthetic}
-documents this on Gaussian $\mathcal{N}(0, I_d)$ inputs and is the
-reason the timing claim is restricted to the measured detector-feature
-configurations rather than generalized to all HGCAL workloads. Whether trained
-learned-latent embeddings exhibit similarly favorable spectra remains to be
-tested.
+The GravNet evaluation holds one architecture and one trained checkpoint
+fixed. Forward latency covers model execution and per-layer graph
+construction, with clustering and matching assessed separately.
+Restoring the weights and using fresh AdamW state measures step cost at
+that checkpoint. Training trajectories, convergence, and model quality
+across other checkpoints and detector configurations remain open.
+Cross-library wall times include the measured integration overhead.
+Persistent scratch resources or a common validation policy could change
+the relative times of those adapters. Agreement in the reconstruction ablation covers the stated energies
+and clustering thresholds in simulation. The learned-tensor results
+cover four fixed tensors, and the candidate counts cover two events.
+The per-layer spectra describe these captures. The event-preserving detector
+inputs come from a converted simulation matrix whose exact generator revision
+and physical feature units remain unverified.
 
-Setup costs also affect transfer to realistic events. PCA estimation
-adds a sampled low-rank fit and an $O(Ndk)$ projection, both included
-in the measured FastGraph timings. Their relative cost can increase
-for smaller segments; the crossover at which an axis-aligned or
-brute-force search becomes preferable requires measurement on those
-workloads. The current implementation targets a single
-GPU; multi-GPU or distributed kNN graph construction is not
-supported. The discrete neighbor indices are not differentiable;
-FastGraph's autograd contract is over the continuous distances and
-coordinates only, matching every other hard-selection kNN layer.
-Approximate methods can be faster in some cells: GGNN
-wins on raw wall-clock for $d{=}2$--$6$, whereas FastGraph is faster than
-GGNN for $d{=}7$--$10$ and faster than CAGRA throughout the headline sweep.
-Recall at these timed operating points remains unmeasured.
-The appropriate backend therefore depends on dimension, required graph
-quality, and end-to-end cost.
+The exact-arithmetic argument leaves FP32 roundoff outside its scope. Tied distances
+can admit multiple valid graphs, and atomic accumulation can affect
+bitwise gradient reproducibility. The large numerical evaluations use
+sampled queries, with full-query coverage only in explicitly identified
+panels. Approximate neighbor search can change connectivity that
+affects downstream predictions~\cite{zugner2018adversarial,klicpera2019diffusion}.
+The measured ANN settings and the valid portion of the incomplete GGNN
+sweep support comparisons only at their observed recall. In that sweep, 124
+GGNN result bundles were uncollected at the GPU budget limit and 10 failed
+structural checks, all at $K{=}100$. The bin-count and PCA-sample ablations are
+one-seed comparisons, and their fastest measured settings are not independently
+validated optima.
+The historical 5\,M-point CAGRA times use the NN-Descent build after
+the default IVF-PQ path failed on those inputs at $d\geq5$. The archived
+default-build recall measurements are a separate diagnostic.
 
-The detector-derived timing study is a kernel stress test rather than a
-deployment benchmark: it concatenates recHits and passes each slice as a
-single segment. Event-preserving row splits can change both the problem
-size and the spatial density seen by a cell list. Likewise, the benchmark
-features are detector-derived inputs, not embeddings sampled from a
-trained model. Event-batched timings and learned-latent coordinates are
-therefore required before extrapolating the reported speedups to
-end-to-end training throughput. We defer those model-level measurements
-to future work and make no end-to-end throughput claim here. In particular,
-reducing search time alone does not establish improved energy resolution,
-particle-identification performance, or shower separation. Extending
-the evaluated input dimension
-beyond $d{=}10$ is secondary to those two validation steps;
-higher-dimensional feature-space graph layers remain outside the present
-claim. A projected-space LBVH is another possible extension when uniform
-bins cease to prune effectively.
 
-Choosing between exact and approximate neighborhoods consequently
-requires validation in the reconstruction model. General graph-learning studies
-show that changes in connectivity can affect predictions~\cite{zugner2018adversarial,klicpera2019diffusion},
-but they do not establish the physics impact of approximate neighbor
-search in HGCAL reconstruction. Exact search avoids a recall-tuning
-parameter; it does not by itself guarantee a unique graph under ties,
-bitwise reproducible gradients, or controlled physics systematics.
-Moreover, the exact-arithmetic pruning argument does not bound FP32
-roundoff. The supplementary FP64 checks and matched timing/recall curves
-strengthen the tested numerical record, but large inputs still use sampled
-queries and neither actual learned-coordinate nor confirmed event-batched
-performance is established. Three data seeds support the principal
-synthetic comparisons; one-input controls and ablations do not establish
-across-workload confidence or universal parameter choices.
+\begin{samepage}
+\section{Conclusion}
 
-Backend compatibility is another restriction on the comparison. The
-default CAGRA IVF-PQ build path fails in the 5\,M-point timing campaign at $d \ge 5$
-(Section~\ref{sec:expsetup}); the NN-Descent fallback succeeds
-across the full dimensional sweep but is \spdHGCALcagradeight\
-slower than FastGraph at the $d{=}8$ reference cell. We use the
-NN-Descent numbers for the headline timing campaign; the archived recall
-diagnostic is explicitly labeled as default-build CAGRA. This is an observed compatibility issue
-for the tested dataset and software configuration, not evidence of a
-generic CAGRA limitation or a diagnosis of the internal failure cause.
+FastGraph prunes repeated GPU neighbor searches with a low-dimensional
+PCA index and computes candidate distances in the original coordinates.
+On the evaluated GravNet checkpoint it had the lowest median forward latency
+among the tested libraries at all five pileup levels, $9.8\times$ faster than
+cuVS brute force and $16.2\times$ faster than FAISS at pileup 200. Its advantage
+depends on the input. In controlled benchmarks it weakens as variance spreads
+beyond the indexed dimensions. On standardized detector features at $d{=}8$ and
+$d{=}10$, at matched measured recall, cuVS and FAISS were faster at one and four
+events by up to about $5\times$, while FastGraph led cuVS at sixteen events under
+the tested batching protocol. On three-dimensional detector features, CLOVER was
+substantially faster.
+
+\end{samepage}
 
 \section{Data and Code Availability Statement}
 \begingroup
 \sloppy
-The FastGraph implementation described in this paper is available at
-\url{https://github.com/AgarwalAarush/FastGraphCompute}, as a fork of
-the upstream \texttt{FastGraphCompute} library.
-The immutable \texttt{pca-fgc-paper-v1.3.4} release tags pin the exact
-FastGraph, benchmark-harness, plotting, and CLOVER-fork revisions used
-for the historical headline experiments; the release is built against the CUDA
-12.1 toolchain and reports FastGraphCompute package version \texttt{1.2.0}.
-The evaluated and recommended kernel surface covers binning subspace size
-$k \in \{2, 3, 4, 5\}$; the tag also contains experimental $k=6,7$
-dispatches, which are excluded from the headline configuration. The benchmarking harness and runner scripts
-used to produce the figures live in a companion repository,
-\url{https://github.com/AgarwalAarush/fgc-performance}. The CLOVER
-head-to-head used a fork of
-\url{https://github.com/ampslab/clover-knn} at
-\url{https://github.com/AgarwalAarush/clover-knn} with local source
-modifications (\texttt{k\_values} aligned to the paper's $k{=}40$, the
-hardcoded synthetic-N template chain in \texttt{main()} disabled in favor
-of the mesh path, and the build retargeted to \texttt{sm\_80} for A100).
-The revised manuscript source is maintained at
+FastGraph is available at
+\url{https://github.com/AgarwalAarush/FastGraphCompute}, as a fork of the
+upstream FastGraphCompute library. The \texttt{pca-fgc-paper-v1.3.4} tags
+identify the library, harness, plotting, and CLOVER-fork revisions used in
+the historical benchmarks. The CLOVER comparison uses
+\url{https://github.com/AgarwalAarush/clover-knn} with the search
+configured for $K{=}40$ and built for A100. The manuscript repository is
 \url{https://github.com/AgarwalAarush/fastgraph-paper}.
-The supplementary November 2026 study retains that FastGraph library and
-uses the separately pinned \texttt{revision\_campaign} harness on branch
-\texttt{codex/reviewer-gpu-campaign} of the benchmark repository.
-Its source-plan identities, aggregate tables and uncertainty calculation
-are documented with this draft in
-\texttt{submission/reviewer-evidence-2026-11-11/}; they are not part of
-the earlier immutable experimental tags. The segmented FAISS repair
-shares one scratch allocator across sequential event indexes and has a
-separate plan and matched-case return; original failures remain archived.
+
+The manuscript source includes the figure inputs, generated figures,
+and regeneration instructions in the README under
+\path{submission/array-revision-2026-11-28/}.
+The November 11 packet is under \path{submission/reviewer-evidence-2026-11-11/}.
+
+Benchmark replay requires the harness and historical inputs in an
+access-controlled companion repository. The corresponding author handles
+access requests.
+
+The event-local detector tests use a converted simulation matrix with
+event boundaries verified against the source files. The full converted
+matrix and captured learned-coordinate files are retained by the authors.
+The published source code identifies the input feature schema and the
+GravNet checkpoint used here~\cite{hgcalml_nan_schema,hgcal_toy_generator,hgcal_toy_training}.
+The corresponding author can advise on access to the underlying data.
 \endgroup
 
-The detector-derived stress tests use CMS HGCAL simulation data (recHit
-feature vectors) accessed via an internal collaboration dataset of
-\hgcalRecHits\ calorimeter hits with up to ten stored numerical
-features per hit; their names and units are not included in the available
-artifact. The benchmark concatenates events and does not release
-event boundaries or learned model embeddings. The data itself is internal
-to the CMS collaboration;
-synthetic Gaussian and uniform datasets used in
-Sections~\ref{sec:synthetic} and~\ref{sec:clover} are generated on the
-fly from fixed random seeds and are fully reproducible from the released
-code. CMS collaboration members can reproduce the HGCAL results
-directly; external parties should contact the corresponding author.
 
-\section{Conclusion}
-
-Separating overlapping showers in a high-granularity calorimeter
-motivates graph-based reconstruction methods that repeatedly find
-neighbors in learned coordinate spaces. FastGraph addresses this
-computational step with a PCA-subspace cell list and full-coordinate
-distance evaluation. The contractive projection supplies an
-exact-arithmetic search criterion, while the released CUDA/PyTorch
-implementation provides distance gradients and an opt-in GravNet path.
-
-On the detector-derived recHit stress test at single-segment $N{=}5$\,M,
-$k{=}40$, FastGraph is faster than the tested dimension-general exact
-GPU baselines across $d{=}2$--$10$. At $d{=}8$, construction takes
-\fgcPCADeight, with speedups up to $41\times$ over FAISS-GPU and
-$19\times$ over cuVS brute force. The $17\times$ advantage over
-approximate CAGRA-NN-Descent is a timing comparison without matched
-recall. Comparing PCA and axis-aligned binning at their respective
-optima gives a \fgcVanillaBestPCAfactor\ ratio at this reference
-cell. These gains depend on the input distribution: isotropic
-synthetic inputs become unfavorable as dimension grows, and CLOVER
-is about $100\times$ faster at the largest $d{=}3$ HGCAL comparison
-point, where FastGraph bypasses PCA.
-
-The supplementary controls isolate this distribution dependence more
-directly: the concentrated $d{=}8$ synthetic case retains an approximately
-22$\times$ cuVS advantage across three seeds, while standardizing the
-detector-feature prefix reverses its advantage. Matched timing/recall,
-FP64-reference checks, independent memory samples, and candidate counters
-strengthen the numerical and systems evidence without establishing
-performance on learned coordinates or confirmed physical events.
-
-The demonstrated advance is reduced search cost on the stated
-detector-feature workloads. Their unknown feature semantics and
-single-segment construction prevent a direct inference about
-event-local learned-coordinate graphs. Measuring that workload,
-validating its numerical behavior at scale, and profiling complete
-reconstruction models are the next steps toward establishing the
-method's physics benefit. No improvement in reconstruction accuracy
-or end-to-end throughput is claimed by the present measurements.
-
+\begin{samepage}
 \section*{Declaration of Generative AI and AI-Assisted Technologies in the Manuscript Preparation Process}
 During the preparation of this work, the authors used OpenAI Codex for
-language editing, software review, and reproducibility checks. The authors
-reviewed and edited the output as needed and take full responsibility for the
-content of the published article.
+language editing, software review, and reproducibility checks, and
+Anthropic Claude and Google Gemini for manuscript review. The authors
+reviewed and edited the output as needed and take full responsibility
+for the content of the published article.\par
+\end{samepage}
 
+\clearpage
+\appendix
+\begingroup
+\setlength{\intextsep}{5pt}
+\captionsetup{skip=5pt}
+\setlength{\parindent}{0pt}
+\renewcommand{\arraystretch}{0.90}
+\setcounter{table}{0}
+\setcounter{figure}{0}
+\section{GravNet comparisons with external libraries}
+\label{app:gravnet}
+
+\subsection{Full-model time and memory}
+
+Each cell uses eight timed forwards or two training steps. Layer
+audits compare 33 sampled queries with direct FP64 distances to all
+candidates. NVML peaks use separate runs with 2\,ms requested polling.
+The aggregate data include pre-call baselines.
+
+\begin{table}[H]
+\centering
+\caption{Median model times and minimum sampled layer recall. Stars mark CAGRA
+measurements from the follow-up allocation.}
+\label{tab:gravnet-backends}
+\small
+\setlength{\tabcolsep}{3.7pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrrr@{}}
+\toprule
+& \multicolumn{5}{c}{Forward (s)} & \multicolumn{2}{c}{Step (s)} & Min. recall \\
+\cmidrule(lr){2-6}\cmidrule(lr){7-8}
+Backend & PU40 & PU80 & PU120 & PU160 & PU200 & PU40 & PU200 & (\%) \\
+\midrule
+\input{submission/array-revision-2026-11-28/backend-table.tex}
+\end{tabular*}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Absolute device-wide NVML memory peaks (GiB)
+for representative model forwards and training steps.}
+\label{tab:gravnet-memory}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{PU40} & \multicolumn{2}{c}{PU200} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Backend & Forward & Step & Forward & Step \\
+\midrule
+\input{submission/array-revision-2026-11-28/memory-table.tex}
+\end{tabular*}
+\end{table}
+
+\subsection{Search on fixed learned coordinates}
+
+PU40 and PU200 contain 94,933 and 290,585 hits. Each configuration
+uses three repeats and 129 sampled FP64-reference queries. CAGRA varies
+\texttt{itopk\_size}. GGNN varies $\tau_{\rm query}$ with a 400-iteration
+limit. GGNN recall was 99.981\%, 100\%, 99.205\%, and 99.903\% in column
+order at every setting. All other recall values were 100\%.
+
+\begin{table}[H]
+\centering
+\caption{Median fresh-build plus query time (ms) for each search setting.}
+\label{tab:learned-build-query}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+& & \multicolumn{2}{c}{PU40} & \multicolumn{2}{c}{PU200} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Backend & Setting & Layer 1 & Layer 4 & Layer 1 & Layer 4 \\
+\midrule
+\input{submission/array-revision-2026-11-28/learned-table.tex}
+\end{tabular*}
+\end{table}
+
+\clearpage
+\section{Supporting measurements for the PCA ablation}
+\label{app:pca-ablation}
+\renewcommand{\arraystretch}{1}
+\setcounter{table}{0}
+\setcounter{figure}{0}
+
+\subsection{Paired model timings}
+
+Each pileup level uses 99 matched forwards and eight matched training
+steps. Table~\ref{tab:gravnet-paired} and Figure~\ref{fig:gravnet-paired}
+summarize per-event reductions $100(1-t_{\rm FG}/t_{\rm Axis})$ by their
+median and first and third quartiles.
+
+\begin{table}[H]
+\centering
+\caption{Median wall times (ms) and paired latency reductions (\%).}
+\label{tab:gravnet-paired}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+& \multicolumn{3}{c}{Forward} & \multicolumn{3}{c}{Training step} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Pileup & Axis & FastGraph & Paired (\%) & Axis & FastGraph & Paired (\%) \\
+\midrule
+\input{submission/array-revision-2026-11-28/paired-table.tex}
+\end{tabular*}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\linewidth]{array-2026-11/gravnet-paired-reduction.pdf}
+\caption{Median paired latency reductions relative to the axis control.
+Error bars span the first to third quartiles.}
+\label{fig:gravnet-paired}
+\end{figure}
+
+\subsection{Candidate checks by layer}
+
+The comparison uses the same learned tensor in each pair and omits the
+query itself from the count. Across ten captured events, the median
+fractions of variance retained by three principal components were
+99.75\%, 94.41\%, 99.80\%, and 91.74\% in layers 1--4.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\linewidth]{array-2026-11/gravnet-pruning.pdf}
+\caption{Change in candidate checks per query relative to the axis control, measured on one event each at PU40 and PU200.}
+\label{fig:learned-pruning}
+\end{figure}
+
+\section{Historical size and neighbor-count sweeps}
+\label{app:historical-sweeps}
+\setcounter{table}{0}
+\setcounter{figure}{0}
+
+Figure~\ref{fig:size_scaling} reports dataset-size scaling at fixed $K{=}40$ for
+$d{=}3$ and $d{=}8$ on the common five-point \texttt{mps:100} grid, and
+Figure~\ref{fig:k_comparison} reports the dimensional sweep at $N{=}1$\,M for
+$K\in\{10,40,100\}$. Both repeat the pattern of Section~\ref{sec:headline}: the
+gap over brute force is larger at $d{=}8$ than at $d{=}3$ and widens with
+dimension at every neighbor count. Recall was not measured for these timings.
+
+\begin{figure}[H]
+\centering
+  \begin{minipage}{0.49\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{gpu_fgc_speedup_d3_all_algorithms.pdf}
+  \end{minipage}
+  \hfill
+  \begin{minipage}{0.49\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{gpu_fgc_speedup_d8_gpu.pdf}
+  \end{minipage}
+  \caption{Build-plus-query wall time on the historical detector input
+  at $K{=}40$ for $d{=}3$ (left) and $d{=}8$ (right). Recall was
+  unmeasured for these timings.}
+  \label{fig:size_scaling}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+  \includegraphics[width=0.95\textwidth]{gpu_fgc_k_comparison_1M_d2-10_all_algorithms.pdf}
+  \caption{Build-plus-query wall time at $N{=}1$\,M for
+  $K\in\{10,40,100\}$ across the historical detector-feature prefixes.
+  Recall was unmeasured for these timings.}
+  \label{fig:k_comparison}
+\end{figure}
+
+\section{Recall test tolerances}
+\label{app:recall-tolerances}
+
+The dedicated FastGraph tests compare each query's sorted distance multiset with
+an element-wise FP32 brute-force reference. Returned versus recomputed squared
+distances use \texttt{atol}$=10^{-6}$ and \texttt{rtol}$=10^{-5}$, and sorted
+distance multisets versus brute force use \texttt{atol}$=10^{-6}$ and
+\texttt{rtol}$=10^{-3}$. Each comparison requires
+$|a-b|\le\texttt{atol}+\texttt{rtol}|b|$, with $b$ the reference value.
+
+\clearpage
+\endgroup
 \bibliographystyle{elsarticle-num}
+\begingroup
+\raggedright
 \bibliography{references}
+\endgroup
 
 \end{document}

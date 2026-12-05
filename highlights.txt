@@ -1,5 +1,4 @@
-- Calorimeter reconstruction motivates repeated neighbor search in learned spaces.
-- PCA-subspace bins prune candidates while preserving full-coordinate distances.
-- A 5M-point HGCAL feature stress test takes 7.5 s at d=8, k=40 on one A100.
-- Exact-arithmetic search bounds and finite FP32 tests are reported separately.
-- Event-local model throughput and reconstruction gains remain to be evaluated.
+- FastGraph uses PCA-subspace bins and evaluates full-coordinate distances.
+- At PU200, FastGraph led GravNet forwards by 9.8x over cuVS and 16.2x over FAISS.
+- FastGraph led the fresh-build kNN timings on four learned-coordinate tensors.
+- FP64 audits distinguish measured recall from exact-arithmetic search bounds.

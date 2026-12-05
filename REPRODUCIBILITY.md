@@ -28,9 +28,16 @@ on paired seed log-speedups, not the timing repetitions as independent
 datasets. One-input controls have no across-input CI. See the packet's
 `UNCERTAINTY.md` for assumptions and scope.
 
-## Recreate The Figures From Public Artifacts
+## Regenerate the Array revision figures
 
-1. Clone `fgc-performance` and enter `reproduction/`.
+The [Array evidence packet](submission/array-revision-2026-11-28/README.md)
+contains the aggregate figure and table inputs and the plotting script.
+Regeneration of these figures uses Python and Matplotlib. Repeating the
+underlying benchmarks requires the input data and pinned benchmark harness.
+
+## Regenerate the historical figures with repository access
+
+1. With approved access, clone `fgc-performance` and enter `reproduction/`.
 2. Verify `results/CHECKSUMS.sha256` with `sha256sum -c` from `results/`.
 3. Run `python plots/make_paper_plots.py` to regenerate the figure set from
    the canonical CSVs.
@@ -47,17 +54,18 @@ artifact, then run `prepare_matched_input_queues.sh` and
 The campaign is serialized at `--gres=mps:100`, uses the same preloaded
 GPU-resident input for every backend, and writes into a fresh `run/` directory.
 
-## Public Synthetic Reproduction
+## Synthetic Reproduction
 
 `fgc-performance/reproduction/synthetic/` contains the seeded synthetic
-benchmark generators. It is the public, unrestricted path for exercising the
-method without CMS data.
+benchmark generators. These examples need companion-repository access and
+run without CMS data.
 
 ## Scope And Data Policy
 
-Historical release plotting inputs, code, configurations, and checksums
-are available through the release repositories. New evidence in this draft
-has separate author-review status as documented in its packet. The
-43 GiB HGCAL input remains restricted by CMS data access conditions and is
-therefore neither published nor required to reproduce the checked-in figures.
+The FastGraph implementation and manuscript source are in the public
+library and paper repositories. The historical plotting inputs,
+configuration, and benchmark code are in the access-controlled performance
+repository. The corresponding author is the contact for access requests.
+The Array reviewer-access package is pending. The checked-in figures can
+be rendered using the manuscript source and its figure files.
 `clover-knn` is a pinned third-party comparison fork, not a FastGraph product.

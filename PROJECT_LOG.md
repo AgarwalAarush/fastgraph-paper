@@ -935,3 +935,35 @@ definitions, learned-model checkpoints/adapters/batches/loss, complete-model
 throughput and original numbered reviews/Reviewer18 attachment still prevent
 full reviewer closure. No reconstruction accuracy or training-convergence
 result is asserted. This is a draft for author review, not a journal action.
+
+## 2026-11-28 — Array evidence draft
+
+The working ARRAY-D-26-06536 revision leads with the expanded paired
+GravNet experiment and event-preserving detector-feature scaling. It
+includes the six-backend forward comparison, with the CAGRA PU200
+follow-up and same-allocation axis control identified separately. The
+appendix holds the complete backend timings, sampled NVML peaks,
+fixed learned-tensor settings, and pruning diagnostics. The historical
+single-segment results remain separately identified. The aggregate inputs
+and vector regeneration code are in the Array revision evidence packet.
+
+
+## 2026-11-28 — Independent Array draft review
+
+Checked the manuscript against the GravNet compare loop, the evaluator,
+the pinned FastGraph wrapper, and the archived event-local runs. The
+revision describes the external adapters' per-layer setup and validation,
+the precise reconstruction cohort and matching thresholds, and the
+different meanings of historical wall time and matched FP64 distance
+recall. The paired table reports absolute medians and matched-event
+quartiles. NVML input records now preserve both pre-call baselines and
+increases above baseline alongside the absolute peaks.
+
+
+## 2026-11-28 — FastGraph framing for the Array manuscript
+
+FastGraph is the PCA-subspace method. The abstract, lead results, and
+headline figures now compare FastGraph with third-party libraries.
+The axis-aligned control is used for the PCA ablation and its supporting
+appendix. All paired measurements and raw benchmark inputs are preserved
+in the evidence packet.
