@@ -216,74 +216,77 @@ Calorimeter Reconstruction \sep Computational Particle Physics \sep $k$-Nearest 
 
 \section{Introduction}
 
-Many dynamic graph neural networks (GNNs) rebuild a $k$-nearest-neighbor
-graph from learned coordinates at every layer, so graph construction recurs
-throughout training and inference in scientific point-cloud workloads. A
-prominent example is calorimeter reconstruction at the
-High-Luminosity Large Hadron Collider, where overlapping showers and
-additional proton--proton collisions in the same bunch crossing (pileup)
-produce dense, irregular sets of energy deposits. The CMS High Granularity
-Calorimeter (HGCAL) resolves shower structure through fine transverse and
-longitudinal segmentation~\cite{pitters2018hgcal}. GravNet~\cite{Qasim2019GravNet}
-treats each hit as a graph node, maps its features to learned coordinates,
-and connects it to its nearest neighbors in that space. Together with an
-object condensation loss, this approach has been investigated for
-multi-particle reconstruction~\cite{Kieseler2020ObjectCondensation,qasim2021multiparticle,bhattacharya2022gnn}.
-Because the learned coordinates change, the graph must be rebuilt at every
-layer and forward pass.
+Graph neural networks (GNNs) learn from irregular data by aggregating
+information along the edges of a graph. In calorimeter reconstruction, the
+choice of edges determines which measurements the network can use to interpret
+an individual energy deposit. A single particle shower can extend across many
+detector cells, while showers from different particles can overlap. Additional
+proton--proton collisions in the same bunch crossing, known as pileup, make
+the pattern of deposits denser still. The fine segmentation of the CMS High
+Granularity Calorimeter (HGCAL) resolves these showers in three
+dimensions~\cite{pitters2018hgcal}, giving reconstruction models a point cloud
+of hits whose energies and positions can be interpreted
+together~\cite{qasim2021multiparticle}.
 
-Exhaustive all-query search over $N$ points with $d$ coordinates requires
-$O(N^2d)$ distance work. The original GravNet study uses four learned
-coordinates~\cite{Qasim2019GravNet}. We evaluate a four-dimensional GravNet
-checkpoint and use detector-feature and synthetic inputs to study higher
-dimensions ($d{=}4$--$10$). EdgeConv~\cite{wang2019dynamic} and
-ParticleNet~\cite{qu2020particlenet} also rebuild feature-space graphs, but
-their later layers can be much higher-dimensional and lie outside the regime
-studied here. When the learned coordinates change, graph-based approximate
-methods such as GGNN and CAGRA must rebuild their index, and their settings
-trade latency against recall, while exhaustive search cannot exploit any
-structure in the embedding. Because graph construction is only part of a model step, we measure both
-neighbor search and full-model latency.
+A $k$-nearest-neighbor (kNN) graph gives each hit a local neighborhood, with
+the choice of coordinates determining which hits count as nearby. GravNet
+learns those coordinates from the hit features~\cite{Qasim2019GravNet}. At
+each layer, it maps the hits into a low-dimensional space, finds the $K$
+nearest neighbors of each hit, and aggregates their features with weights that
+depend on distance. This approach has been studied for multi-particle
+calorimeter reconstruction with an object-condensation
+loss~\cite{qasim2021multiparticle,Kieseler2020ObjectCondensation,bhattacharya2022gnn}.
+As the representation evolves from one layer to the next, the network can draw
+on different neighbors, but it must also rebuild the graph. Although each hit
+receives information from only $K$ neighbors, finding them by exhaustive
+search over $N$ hits in $d$ dimensions requires $O(N^2d)$ distance work per
+layer.
 
-\paragraph*{Why exact $k$NN matters in this regime}
-Exact $k$NN provides a fixed distance criterion without an index-specific
-recall target or quality hyperparameter, although tied distances can still
-admit several valid neighbor sets unless a tie-breaking rule is fixed.
-Approximate construction changes the selected edge set, and graph-learning
-studies show that edge perturbations can alter downstream predictions
-substantially~\cite{zugner2018adversarial,klicpera2019diffusion}. We do not
-claim that approximate-$k$NN errors produce a measurable physics systematic;
-we evaluate only the engineering case for exact construction.
+Exact search matters here because the selected neighbors determine which
+features enter the next layer. An approximate search can omit a nearby hit and
+include a more distant one, changing both the source of a message and its
+distance weight. Exact kNN preserves the neighborhood specified by the learned
+coordinates, up to ties, and gives implementations a common criterion for
+comparing speed. The low dimensionality of the search makes this a practical
+engineering question. The original GravNet model uses just four learned
+coordinates~\cite{Qasim2019GravNet}, a regime in which a spatial index may be
+able to exclude much of an event while still recovering the exact neighbors.
 
-The classical low-dimensional accelerator is the cell
-list~\cite{verlet1967,howard2016neighbor}, which searches only the bins near a
-query. A grid with $n_{\text{bins}}$ divisions along each of $d$ axes
-contains $n_{\text{bins}}^d$ cells, however, which is costly even at moderate
-$d$. FastGraph addresses this with a data-adaptive choice of binning
-coordinates. It bins in a principal-component subspace fitted to sampled
-coordinates on each call, bounds distances to unvisited bins in the projected
-space, and ranks candidates by their distance in the original coordinates.
-Orthogonal projection cannot increase distances, so the projected distance
-from the query to an unvisited bin bounds from below the original-space
-distance to every point in that bin. Once these bounds reach the current
-$K$th-neighbor distance, the search can stop, and the result is exact in real
-arithmetic (Section~\ref{sec:exactness}). The default grid uses three binning
-axes; for $d\le3$, FastGraph skips PCA and bins directly on the input axes.
+A classical accelerator for neighbor search in low dimensions is the
+\emph{cell list}~\cite{verlet1967,howard2016neighbor}. Points are assigned to
+cells of a uniform grid and grouped by cell. A query first examines its own
+cell and then expands through successive shells of neighboring cells. Once it
+has found $K$ candidates, it can stop when a lower bound on the distance to
+every unvisited cell exceeds the distance to its current $K$-th neighbor. This
+avoids many pairwise distance calculations, but a grid with $b$ cells along
+each of $d$ axes contains $b^d$ cells. Indexing only a few axes keeps the grid
+manageable. Its effectiveness then depends on whether those axes separate
+points that are far apart in the full space.
 
-This paper makes three contributions: the PCA-subspace binned search with its
-exactness argument; a CUDA and PyTorch implementation that searches within each
-event and passes gradients to the input coordinates through the selected
-squared distances, with indices and projection held fixed; and a measurement
-study of full-model GravNet latency against cuVS, FAISS, GGNN, and CAGRA at five
-pileup levels with sampled distance-recall audits, together with standalone,
-event-preserving, synthetic, and historical scaling tests that include the
-regimes where cuVS, FAISS, GGNN, or CLOVER are faster.
+\textbf{FastGraph} chooses the grid orientation from the data. It uses
+principal component analysis (PCA) to estimate the axes from a sample of the
+input points and bins the projected coordinates along a few leading
+directions. For a fixed number of axes, the leading principal components span
+the subspace that captures the most sample variance. FastGraph uses the
+projected grid to exclude bins and ranks the remaining candidates by their
+distances in the original coordinates.
 
-On the evaluated four-layer GravNet checkpoint, FastGraph had the lowest median
-forward latency at all five tested pileup levels, and at pileup 200 it was
-$9.8\times$ faster than cuVS brute force and $16.2\times$ faster than FAISS
-FlatL2. Controlled inputs show that the advantage can narrow as more variance
-falls outside the indexed subspace.
+We establish exactness in real arithmetic (Section~\ref{sec:exactness}),
+implement the event-local search in CUDA, and integrate it with PyTorch so
+gradients can propagate through the selected squared distances. On fixed
+inputs, we measure graph construction time, audit sampled neighbor distances
+against brute force, and compare with an axis-aligned grid to isolate the
+contribution of PCA. A four-layer GravNet checkpoint on simulated calorimeter
+events lets us measure how the choice of search backend affects the complete
+forward pass and training step. Across five pileup levels, FastGraph achieved
+the lowest median forward-pass latency among the tested GPU libraries. At
+pileup 200, the full forward pass was $9.8\times$ faster than with cuVS brute
+force and $16.2\times$ faster than with FAISS FlatL2. The corresponding
+training-step speedups were $3.1\times$ and $4.6\times$, based on two timed
+steps per backend. The detector and synthetic benchmarks show where the
+indexing strategy helps most. When a few principal axes capture much of the
+variance, projected distance bounds can exclude more candidates before the
+search computes their full distances.
 
 \section{Related Work}
 \label{sec:related-work}
