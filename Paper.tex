@@ -1348,6 +1348,15 @@ comparisons only for collected, structurally valid results. The supplementary
 ablations of binning dimension and PCA sample size use one seed, so their fastest
 measured settings are not independently validated optima. Sampled memory
 measurements may also miss transient peaks.
+
+\addvspace{\baselineskip}
+\noindent\textbf{Future directions.} Adaptive spatial indices, such as linear
+bounding volume hierarchies (LBVHs)~\cite{jakob2021optimized}, could improve search
+efficiency on nonuniform inputs, while segment-specific configurations could
+reduce overhead for smaller events. Further work includes developing a
+numerically certified stopping criterion for FP32 arithmetic, evaluating
+multi-GPU scaling, and studying how pruning efficiency evolves throughout
+training and across dynamic graph architectures.
 \pagebreak[3]
 
 \begin{samepage}
