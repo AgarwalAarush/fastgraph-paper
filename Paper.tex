@@ -201,8 +201,8 @@ integration. FastGraph bins points in a principal
 component analysis (PCA) subspace and uses projected distance bounds to
 prune bins, while computing candidate distances in the original
 coordinates to preserve exactness in real arithmetic. On a four-layer
-GravNet calorimeter-reconstruction model with $K{=}40$, FastGraph had the lowest median forward-pass latency of every GPU library
-tested at all five pileup levels (40--200). At pileup 200 it was
+GravNet calorimeter-reconstruction model with $K{=}40$, FastGraph had the lowest median
+forward-pass latency among the tested GPU libraries at all five pileup levels (40--200). At pileup 200 it was
 $9.8\times$ faster than cuVS brute force and $16.2\times$ faster than
 FAISS FlatL2, and its advantage over both grew steadily with pileup from
 $4.9\times$ and $11.9\times$ at pileup 40.
@@ -601,7 +601,7 @@ neighbor buffer. The total search work is therefore
 These averages describe a given workload and depend on input geometry
 and bin occupancy. With $K{=}40$, FastGraph averaged about 1,800--8,000
 candidate evaluations per query across the eight instrumented GravNet
-layer/event pairs (\path{learned-pruning.csv} in the evidence packet).
+layer/event pairs (\path{reproducibility/benchmarks/data/learned-pruning.csv}).
 If pruning cannot
 exclude any candidates, a segment of $n$ points can require
 $O(n^2(d+K))$ candidate work in addition to shell enumeration. GPU
@@ -609,9 +609,9 @@ wall time also depends on load balance and memory traffic.
 
 \subsection{Gradient flow and PyTorch integration}
 
-FastGraph returns neighbor indices and squared distances. The backward
-pass differentiates the selected distances with the indices and PCA
-basis held fixed, as in \texttt{torch.cdist} followed by \texttt{topk}.
+FastGraph returns neighbor indices and squared distances. For each selected
+pair $(v,u)$, the backward pass differentiates $\lVert x_v-x_u\rVert^2$
+with respect to the coordinates, holding the neighbor indices and PCA basis fixed.
 The next forward pass fits a new projection. The CUDA backward uses
 atomic accumulation, so repeated gradients can differ at the bit level.
 In fixed-neighbor backward diagnostics, the maximum gradient discrepancy was
@@ -656,9 +656,9 @@ statement.
 
 All GPU runs use a single NVIDIA A100 80\,GB PCIe GPU. Model and library
 measurements use CUDA 12.1 and PyTorch 2.5, with 100 MPS units allocated for
-the GravNet measurements and earlier single-segment campaign. Full
-configurations and measurement procedures are documented in the evidence
-packet.
+the GravNet measurements and earlier single-segment campaign. The accompanying
+reproducibility files document the configurations and measurement procedures
+(Section~\ref{sec:data-availability}).
 
 \subsection{GravNet measurements}
 \label{sec:gravnet-setup}
@@ -713,9 +713,10 @@ shared fraction of a cluster's deposit, over loose matches.
 \emph{Standalone search.} To separate search cost from the rest of the model,
 we capture pre-search tensors from layers 1 and 4 using the axis-aligned
 control, for one event at each of PU40 and PU200. All backends receive
-identical tensors, with timing beginning after adapter and view creation. Over
-three repetitions following one warmup, we report median build time, query
-time, and their per-repetition sum. We audit 129 queries per tensor against the
+identical tensors, with timing beginning after adapter and view creation. After one warmup, we time three repetitions.
+Table~\ref{tab:learned-build-query} reports the median of the three
+build-plus-query totals. The accompanying data also give the median time
+for each stage. We audit 129 queries per tensor against the
 FP64 reference.
 
 \subsection{Event-preserving detector inputs}
@@ -789,8 +790,9 @@ We distinguish peak memory during execution from memory retained after a call.
 To measure peak memory, we profile representative GravNet forwards and training
 steps at PU40 and PU200 in separate runs for each backend, using an independent
 process that polls device-wide GPU memory through NVML at a requested interval
-of 2\,ms. Table~\ref{tab:gravnet-memory} reports the largest absolute sampled
-reading in GiB, with the pre-call baseline and increase above it also recorded.
+of 2\,ms. Table~\ref{tab:gravnet-memory} reports the highest sampled reading in GiB
+and its increase above the pre-call baseline in MiB. The accompanying data
+also give the baseline for each run.
 Allocations shorter than the polling interval may go undetected. The
 concentrated eight-dimensional synthetic experiment (Section~\ref{sec:memory})
 also uses separate-process NVML polling.
@@ -1094,8 +1096,9 @@ took 7.15\,s on isotropic input, 1.38\,s at 90\% concentration, and 0.30\,s at
 (cuVS/FastGraph) were 0.93, 4.82, and 22.21
 (Figure~\ref{fig:covariance-controls}; Table~\ref{tab:covariance-controls} in
 \ref{app:covariance-controls}). At isotropic $d{=}10$, cuVS was faster still
-relative to FastGraph (ratio 0.53). An equal-trace control on one seed
-preserved the trend, indicating that total variance alone does not explain it.
+relative to FastGraph (ratio 0.53). Rescaling the isotropic input to match the total variance of the anisotropic
+inputs gave nearly identical cuVS/FastGraph ratios on one seed
+(0.92 at $d{=}8$ and 0.53 at $d{=}10$).
 
 \begin{figure}[!htbp]
 \centering
@@ -1124,12 +1127,12 @@ independently of the clean latency runs.
 
 A separate, earlier fixed-seed isotropic Gaussian sweep examines dimensional
 scaling without imposed anisotropy (Figure~\ref{fig:synth_summary} and
-Table~\ref{tab:synth-dim}). FastGraph's advantage over cuVS fell from
-\spdSynthDthree{} at $d{=}3$ to \spdSynthDfive{} at $d{=}5$; cuVS was faster at
-$d{=}7$ (ratio 0.85). This sweep used up to five binning dimensions
-($k{=}\min(d,5)$), and FAISS index construction was outside its timed search.
-It therefore uses a different protocol from the supplementary covariance
-experiment.
+Table~\ref{tab:synth-dim}). This sweep used up to five binning dimensions
+($k{=}\min(d,5)$). FastGraph therefore binned the original coordinates
+directly at $d{=}3$ and $d{=}5$, where it was \spdSynthDthree{} and
+\spdSynthDfive{} faster than cuVS, respectively. At $d{=}7$, FastGraph used
+PCA and cuVS was faster (cuVS/FastGraph time ratio 0.85). FAISS timing in
+this sweep excluded index construction.
 
 \begin{figure}[!htbp]
 \centering
@@ -1229,9 +1232,10 @@ Section~\ref{sec:event-local-setup}, Figure~\ref{fig:clover_d3}).
   \label{fig:clover_d3}
 \end{figure}
 
-FastGraph was 5--8$\times$ faster than CLOVER hubs on uniform-cube data, and
-the methods were within roughly a factor of two on isotropic Gaussian inputs.
-On detector features, however, CLOVER was 23.2--104.1$\times$ faster across
+FastGraph was 5--8$\times$ faster than the CLOVER hubs variant on uniform-cube
+data. Their times were within roughly a factor of two on isotropic Gaussian
+inputs. On detector features, CLOVER hubs was 23.2--104.1$\times$ faster than
+FastGraph across
 $N{=}0.1$--$5$\,M (1.623 versus 168.971\,s at 5\,M; one CLOVER timing per size
 and three FastGraph repetitions). With the default binning dimensionality at
 $d{=}3$, FastGraph bypasses PCA and falls back to an axis-aligned cell list,
@@ -1372,6 +1376,7 @@ neighborhoods in low-dimensional learned spaces with concentrated variance.
 \end{samepage}
 
 \section{Data and Code Availability Statement}
+\label{sec:data-availability}
 \begingroup
 \sloppy
 FastGraph is available at \url{https://github.com/AgarwalAarush/FastGraphCompute},
