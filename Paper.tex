@@ -291,91 +291,78 @@ search computes their full distances.
 \section{Related Work}
 \label{sec:related-work}
 
-FastGraph builds on the cell-list approach to reducing candidate work.
-Cell lists
-are widely used in molecular simulations, including GPU neighbor-list
-construction~\cite{verlet1967,howard2016neighbor}. For nearest-neighbor
-search, points can be sorted by bin and searched through expanding
-shells until the current neighbor radius excludes all unvisited cells.
-Their grid storage grows exponentially with the number of binning
-axes, which motivates indexing only a few coordinates.
-Qasim's PhD thesis~\cite{qasim2023thesis} discusses the practical grid
-dimensionality limit in the GNN context. FastGraph uses a principal subspace
-for the grid coordinates. Section~\ref{sec:mbd-ablation} isolates the
-effect of those coordinates in an internal ablation.
+\paragraph{Cell lists and data-dependent spatial indices}
+Cell lists have long been used in molecular simulations to identify nearby
+particles~\cite{howard2016neighbor}. Qasim~\cite{qasim2023thesis} adapted this
+approach to calorimeter reconstruction, keeping the grid manageable by
+indexing only the first few learned coordinates, typically three. The choice
+of these coordinates affects pruning because hits that are distant in the full
+space can occupy the same cell when their separation lies mostly along an
+omitted direction. Data-dependent orientation also appears in Sproull's $k$-d
+tree refinement~\cite{sproull1991refinements}, which selects a splitting
+direction from the leading principal component of the points in each
+partition. FastGraph similarly derives its indexing directions from the data,
+but estimates them from an input sample to orient a uniform grid. The
+projected coordinates guide cell pruning, while distances in the original
+coordinate space determine candidate rankings.
 
-Sproull used the direction of maximum variance to choose splits in a
-$k$-d tree~\cite{sproull1991refinements}. FastGraph uses principal
-directions to orient a uniform GPU grid. It evaluates distances in
-the original coordinates and uses the contraction
-$V_k V_k^\top \preceq I_d$ to bound unvisited bins
-(Section~\ref{sec:exactness}).
+\paragraph{Exact search on GPUs}
+Exhaustive search provides a strong baseline because GPUs can evaluate many
+pairwise distances in parallel. FAISS-GPU~\cite{johnson2019billion} and the
+brute-force implementation in cuVS~\cite{rapidsCuvs} exploit this parallelism
+for exact nearest-neighbor search, while KeOps~\cite{keopsKnn} expresses the
+search as a reduction over point pairs without materializing the full distance
+matrix. Our comparison with FAISS and cuVS tests whether the time saved by
+skipping distance calculations outweighs the time spent building and
+traversing the grid.
 
-Neighbor search in a reconstruction model can be accelerated either by
-evaluating all distances efficiently or by reducing the candidate set.
-The first approach maps naturally to GPUs. FAISS~\cite{johnson2019billion} provides a
-highly tuned \texttt{IndexFlatL2} exact brute-force GPU index together
-with the fast $k$-selection primitives that downstream methods reuse.
-RAPIDS \texttt{cuVS} exposes a comparable exact brute-force GPU
-implementation that we use as the strongest exact baseline in this
-work; KeOps~\cite{feydy2020fast} provides symbolic matrix reductions
-with automatic differentiation that can express exact $k$NN without
-materializing the full distance matrix. Direct exact GPU $k$NN-graph
-construction has also been studied in the multi-GPU and cluster
-settings~\cite{dashti2013efficient,komarov2014fast}. PyTorch Geometric
-exposes the widely used \texttt{knn\_graph} interface through its
-\texttt{torch\_cluster} extension~\cite{fey2019pyg}; we treat it as a
-framework interface rather than a distinct algorithmic baseline.
-
-Other spatial indices provide particularly strong alternatives in
-three dimensions. A separate line of work targets exact GPU $k$NN through dedicated
-spatial-acceleration structures that exploit the GPU's
-ray-tracing hardware or BVH machinery. RTNN~\cite{wald2019rtnn},
+Spatial indices reduce search work by excluding regions that cannot contain
+closer neighbors. For three-dimensional inputs, RTNN~\cite{wald2019rtnn},
 RT-kNNS Unbound~\cite{evangelou2021rtknn}, and
-Arkade~\cite{nagarajan2023arkade} retarget the OptiX BVH unit for
-neighbor search and report large speedups over shader-core baselines
-in 3D. LBVH-kNN~\cite{jakob2021optimized} (\texttt{cupy-knn}) attains
-similar gains via a left-balanced LBVH built without dedicated
-RT hardware. CLOVER~\cite{kamel2025clover} introduces a GPU-native,
-Voronoi spatio-graph approach to exact $k$NN. Its reference implementation
-requires three-dimensional input. The cited RT-core and LBVH
-implementations also target spatial inputs. We compare directly with
-CLOVER in 3D (Section~\ref{sec:clover}). The implementations considered
-here offer no comparable path for the $d{=}4$--$10$ workloads evaluated
-in this paper.
+Arkade~\cite{nagarajan2023arkade} accelerate neighbor queries with ray-tracing
+hardware, while LBVH-kNN~\cite{jakob2021optimized} traverses a hierarchy of
+bounding volumes on conventional GPU cores. CLOVER~\cite{kamel2025clover}
+builds a graph over a random Voronoi tessellation and reports exact-search
+results in both three and four dimensions. The implementation we
+benchmark~\cite{cloverBenchmark} accepts three coordinates per point, so we
+compare it directly with FastGraph on three-dimensional inputs. Projecting the
+four learned coordinates in our GravNet configuration into three dimensions
+for this comparison could change which hits are nearest neighbors.
 
-When exact neighbors are unnecessary, GPU-resident approximate nearest
-neighbor (ANN) systems offer a further option. SONG~\cite{zhao2020song} decomposes graph
-traversal into GPU-friendly stages; GGNN~\cite{ggnn} builds a
-hierarchical $k$NN graph for index construction and search;
-CAGRA~\cite{ootomo2023cagra}, distributed as part of RAPIDS
-\texttt{cuVS}, builds a high-quality graph index with an IVF-PQ or
-NN-Descent initialization. ANN-Descent variants have also been adapted
-to reduce memory traffic during construction~\cite{wang2021large}.
-These systems expose a tunable recall--throughput tradeoff for
-high-throughput vector retrieval; FastGraph instead targets exact,
-small-$d$ graph construction. We benchmark CAGRA and GGNN as approximate
-comparators (Sections~\ref{sec:physics-connection} and~\ref{sec:recall}) but do not include CPU-only ANN
-systems (HNSW, ScaNN, Annoy)~\cite{malkov2020hnsw,guo2020scann,bernhardsson2013annoy}
-in the timing tables: the point tensors and large intermediate arrays remain
-GPU-resident, and a CPU-side detour for bulk data would not be a fair comparator.
+\paragraph{Approximate graph-based search}
+Graph-based approximate methods reduce search work by traversing a proximity
+graph to identify promising candidates. SONG~\cite{zhao2020song} evaluates
+candidate distances in batches on the GPU, while GGNN~\cite{ggnn} builds its
+search graph by hierarchically merging smaller neighbor graphs and
+CAGRA~\cite{ootomo2023cagra} prunes an initial graph to support efficient
+parallel traversal. Restricting traversal can reduce query time, although
+closer points may lie along unexplored paths. FastGraph targets exact kNN in
+the original coordinate space. We benchmark GGNN and CAGRA to determine
+whether relaxing this requirement reduces the total cost of neighborhood
+construction. In the GravNet and fixed-tensor experiments, we report distance
+recall alongside runtime to relate any speed advantage to the accuracy of the
+returned neighborhoods.
 
-The relevance of these search methods to physics depends on how the
-graph enters the reconstruction algorithm. Beyond GravNet and object
-condensation, dynamic neighbor graphs also appear in particle
-classification and tracking. DGCNN/EdgeConv recomputes the
-graph in feature space at each layer~\cite{wang2019dynamic};
-ParticleNet adapts the same idea to jet
-tagging~\cite{qu2020particlenet}; GravNet/GarNet
-layers~\cite{Qasim2019GravNet} and the object condensation
-loss~\cite{Kieseler2020ObjectCondensation} have been studied for HGCAL
-reconstruction~\cite{qasim2021multiparticle,bhattacharya2022gnn}; the
-HEP.TrkX/Exa.TrkX line of work uses learned-embedding graphs for
-tracking~\cite{ju2021performance,lazar2022accelerating,choma2020track}.
-FastGraph supplies a computational primitive for the neighbor-search
-step in such models. This study concentrates on the low-dimensional
-search regime motivated by calorimetry; it does not evaluate the wider
-feature spaces that can occur in later EdgeConv or ParticleNet layers.
+\paragraph{Learned neighborhood graphs}
+Learned representations allow graph neural networks to construct neighborhoods
+based on features relevant to the task. In particle physics, learned
+embeddings have been used to identify candidate connections between detector
+hits for charged-particle tracking~\cite{ju2021performance}. Other
+architectures update neighborhoods as their representations evolve throughout
+the network. GravNet~\cite{Qasim2019GravNet} maps detector hits into a learned
+coordinate space at each layer to determine which hits exchange information.
+Similarly, Dynamic Graph CNN~\cite{wang2019dynamic} recomputes the
+neighborhoods used by EdgeConv in feature space, an approach that
+ParticleNet~\cite{qu2020particlenet} adapts to jet classification.
+
+\paragraph{Index rebuilding in dynamic graph networks}
+The same coordinate updates that allow a network to change its neighborhoods
+also limit how long it can reuse a search index. An index over a fixed dataset
+can serve successive batches of queries. In GravNet, the hits in an event
+share an index for one layer, but the next layer maps those hits into a new
+coordinate space, so the index must be rebuilt. Our neighborhood-construction
+timings therefore include the cost of both building and querying each layer's
+index.
 
 \section{The PCA-Subspace Binned $k$NN Algorithm}
 \label{sec:method}
@@ -1156,9 +1143,10 @@ post-call measurement.
 \subsection{Three-dimensional baseline: CLOVER head-to-head}
 \label{sec:clover}
 
-CLOVER~\cite{kamel2025clover} is a 3D-only exact GPU $k$NN method whose released
-implementation requires $d{=}3$, so $d{=}3$ is the only dimension at which a
-direct comparison is possible. Figure~\ref{fig:clover_d3} compares it with
+The CLOVER study reports exact search in three and four
+dimensions~\cite{kamel2025clover}. The benchmark implementation fixes the
+coordinate count at three~\cite{cloverBenchmark}, so our comparison uses
+$d{=}3$. Figure~\ref{fig:clover_d3} compares it with
 FastGraph on the first three stored HGCAL feature columns and on two synthetic
 distributions. The source schema in Section~\ref{sec:event-local-setup}
 identifies this numerical triple as energy, pseudorapidity, and a track
@@ -1185,9 +1173,8 @@ cell-list path and bypasses PCA, whereas CLOVER uses a 3D density-adaptive
 spatio-graph. This is a favorable regime for CLOVER and a limitation of
 FastGraph's cell-list fallback.
 
-CLOVER, LBVH-kNN, and the RT-core methods considered here do not provide a
-released $d \geq 4$ implementation, so no direct comparison exists at the
-GravNet operating point.
+The three-dimensional implementations considered here do not cover the
+four learned coordinates in the GravNet benchmark.
 
 \subsection{Recall results}
 \label{sec:recall}
