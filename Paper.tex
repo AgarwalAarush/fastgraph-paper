@@ -1302,6 +1302,7 @@ those operating points. CLOVER outperforms FastGraph's axis-aligned fallback at
 $d=3$ on the first three detector features (Section~\ref{sec:clover}). The
 evaluation remains limited to $d\leq10$ on one A100 GPU per run.
 
+\addvspace{\baselineskip}
 \noindent\textbf{Model and data coverage.} The GravNet evaluation measures forward
 and training-step costs for one architecture and one trained checkpoint, leaving
 convergence and model quality after retraining untested. Forward latency includes
@@ -1318,6 +1319,7 @@ single-segment $d=8$ sweep in Table~\ref{tab:mbd-ablation} does not resolve this
 choice. For the event-preserving inputs, the converted simulation matrix's exact
 generator revision and physical feature units remain unverified.
 
+\addvspace{\baselineskip}
 \noindent\textbf{Numerical guarantees.} The pruning proof applies to any orthonormal
 projection under the search assumptions in Section~\ref{sec:exactness}, so sampling
 can affect pruning efficiency without invalidating the real-arithmetic bound. For
@@ -1329,6 +1331,7 @@ sets. Autograd differentiates the returned squared distances with respect to the
 input coordinates, holding the neighbor indices fixed. Atomic accumulation can
 affect bitwise gradient reproducibility.
 
+\addvspace{\baselineskip}
 \noindent\textbf{Benchmark comparability.} Full-model GravNet timings include
 allocation and adapter overhead, so persistent workspaces or a common validation
 policy could change their relative costs. Standalone learned-tensor timing begins
