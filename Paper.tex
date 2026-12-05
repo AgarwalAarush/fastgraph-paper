@@ -848,7 +848,7 @@ are descriptive comparisons on a small sample.
 
 \begin{figure}[!htbp]
 \centering
-\includegraphics[width=0.94\linewidth]{array-2026-11/gravnet-backend-forward.pdf}
+\includegraphics[width=0.94\linewidth]{benchmarks/gravnet-backend-forward.pdf}
 \caption{Model-forward latency for FastGraph and four external libraries
 (eight timed events per point, log scale). The open square at PU200 marks
 the CAGRA follow-up on a second node. Both allocations used an A100
@@ -882,7 +882,7 @@ reports all four tensors.
 
 \begin{figure}[!htbp]
 \centering
-\includegraphics[width=0.94\linewidth]{array-2026-11/gravnet-learned-build-query.pdf}
+\includegraphics[width=0.94\linewidth]{benchmarks/gravnet-learned-build-query.pdf}
 \caption{Fresh build-plus-query times on the same learned PU200 layer-1
 tensor (290,585 hits, $d{=}4$, $K{=}40$). Points show the median of three
 repetitions on a log time scale. Recall is measured on 129 sampled
@@ -942,7 +942,7 @@ prefix in Section~\ref{sec:synthetic}.
 
 \begin{figure}[!htbp]
 \centering
-\includegraphics[width=0.94\linewidth]{array-2026-11/detector-event-scaling.pdf}
+\includegraphics[width=0.94\linewidth]{benchmarks/detector-event-scaling.pdf}
 \caption{Event-preserving detector-feature search at $K{=}40$ and
 three binning dimensions. Ratios above one favor FastGraph. Each ratio is a
 geometric mean of five paired cohort median-time ratios. Bars show
@@ -1104,7 +1104,7 @@ preserved the trend, indicating that total variance alone does not explain it.
 
 \begin{figure}[!htbp]
 \centering
-\includegraphics[width=0.94\linewidth]{array-2026-11/covariance-controls.pdf}
+\includegraphics[width=0.94\linewidth]{benchmarks/covariance-controls.pdf}
 \caption{Effect of variance concentration at $d{=}8$, $N{=}10^6$, $K{=}40$, and
 three binning dimensions. Left: cuVS brute-force time divided by FastGraph
 time; filled markers are geometric means of paired median-time ratios over
@@ -1376,30 +1376,26 @@ neighborhoods in low-dimensional learned spaces with concentrated variance.
 \section{Data and Code Availability Statement}
 \begingroup
 \sloppy
-FastGraph is available at
-\url{https://github.com/AgarwalAarush/FastGraphCompute}, as a fork of the
-upstream FastGraphCompute library. The \texttt{pca-fgc-paper-v1.3.4} tags
-identify the library, harness, plotting, and CLOVER-fork revisions used in
-the historical benchmarks. The CLOVER comparison uses
-\url{https://github.com/AgarwalAarush/clover-knn} with the search
-configured for $K{=}40$ and built for A100. The manuscript repository is
-\url{https://github.com/AgarwalAarush/fastgraph-paper}.
+FastGraph is available at \url{https://github.com/AgarwalAarush/FastGraphCompute},
+a fork of the upstream FastGraphCompute library. The historical benchmarks
+use the \texttt{pca-fgc-paper-v1.3.4} releases, including the CLOVER fork
+configured for $K{=}40$ on A100 (\url{https://github.com/AgarwalAarush/clover-knn}).
+The manuscript repository is \url{https://github.com/AgarwalAarush/fastgraph-paper}.
 
-The manuscript source includes the figure inputs, generated figures,
-and regeneration instructions in the README under
-\path{submission/array-revision-2026-11-28/}.
-The November 11 packet is under \path{submission/reviewer-evidence-2026-11-11/}.
+The source accompanying this paper includes the figures in \path{media/}.
+The aggregate GravNet and detector results and the scripts for their figures
+and tables are in \path{reproducibility/benchmarks/}. The supplementary
+validation results are in \path{reproducibility/validation/}.
+The historical benchmark harness, timing tables, and plotting code are
+in the access-controlled \texttt{fgc-performance} repository.
 
-Benchmark replay requires the harness and historical inputs in an
-access-controlled companion repository. The corresponding author handles
-access requests.
-
-The event-local detector tests use a converted simulation matrix with
-event boundaries verified against the source files. The full converted
-matrix and captured learned-coordinate files are retained by the authors.
-The published source code identifies the input feature schema and the
-GravNet checkpoint used here~\cite{hgcalml_nan_schema,hgcal_toy_generator,hgcal_toy_training}.
-The corresponding author can advise on access to the underlying data.
+The detector benchmark uses a converted simulation matrix whose event
+boundaries we verified against the source files. The input feature schema,
+toy-calorimeter simulation, and trained GravNet checkpoint are publicly
+documented~\cite{hgcalml_nan_schema,hgcal_toy_generator,hgcal_toy_training}.
+The authors retain the converted matrix and the learned coordinates captured
+from GravNet. Readers can contact the corresponding author about access to
+these files and the benchmark harness.
 \endgroup
 
 
@@ -1444,7 +1440,7 @@ measurements from the follow-up allocation.}
 \cmidrule(lr){2-6}\cmidrule(lr){7-8}
 Backend & PU40 & PU80 & PU120 & PU160 & PU200 & PU40 & PU200 & (\%) \\
 \midrule
-\input{submission/array-revision-2026-11-28/backend-table.tex}
+\input{reproducibility/benchmarks/backend-table.tex}
 \end{tabular*}
 \end{table}
 
@@ -1460,7 +1456,7 @@ for representative model forwards and training steps.}
 \cmidrule(lr){2-3}\cmidrule(lr){4-5}
 Backend & Forward & Step & Forward & Step \\
 \midrule
-\input{submission/array-revision-2026-11-28/memory-table.tex}
+\input{reproducibility/benchmarks/memory-table.tex}
 \end{tabular*}
 \end{table}
 
@@ -1483,7 +1479,7 @@ order at every setting. All other recall values were 100\%.
 \cmidrule(lr){3-4}\cmidrule(lr){5-6}
 Backend & Setting & Layer 1 & Layer 4 & Layer 1 & Layer 4 \\
 \midrule
-\input{submission/array-revision-2026-11-28/learned-table.tex}
+\input{reproducibility/benchmarks/learned-table.tex}
 \end{tabular*}
 \end{table}
 
@@ -1512,13 +1508,13 @@ median and first and third quartiles.
 \cmidrule(lr){2-4}\cmidrule(lr){5-7}
 Pileup & Axis & FastGraph & Paired (\%) & Axis & FastGraph & Paired (\%) \\
 \midrule
-\input{submission/array-revision-2026-11-28/paired-table.tex}
+\input{reproducibility/benchmarks/paired-table.tex}
 \end{tabular*}
 \end{table}
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.88\linewidth]{array-2026-11/gravnet-paired-reduction.pdf}
+\includegraphics[width=0.88\linewidth]{benchmarks/gravnet-paired-reduction.pdf}
 \caption{Median paired latency reductions relative to the axis control.
 Error bars span the first to third quartiles.}
 \label{fig:gravnet-paired}
@@ -1533,7 +1529,7 @@ fractions of variance retained by three principal components were
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.88\linewidth]{array-2026-11/gravnet-pruning.pdf}
+\includegraphics[width=0.88\linewidth]{benchmarks/gravnet-pruning.pdf}
 \caption{Change in candidate checks per query relative to the axis control, measured on one event each at PU40 and PU200.}
 \label{fig:learned-pruning}
 \end{figure}

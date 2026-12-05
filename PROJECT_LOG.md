@@ -925,7 +925,7 @@ remain. Inspected the contact sheet, covariance/CI table and availability
 page. The 11-file source ZIP passes integrity checks and fresh extraction
 builds with matching PDF text. An independent validator recomputes all four
 new table rows and verifies timing-repetition counts. Review packet and safe
-aggregate source tables are in `submission/reviewer-evidence-2026-11-11/`.
+aggregate source tables are in `reproducibility/validation/`.
 
 Canonical CPU regression suite: 76 passing tests before measurement, plus
 two newly added reconciliation checks passing afterward. Actual H100

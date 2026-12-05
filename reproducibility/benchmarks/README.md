@@ -1,8 +1,7 @@
-# Array revision evidence
+# Benchmark data, figures, and tables
 
-Working author-review packet for ARRAY-D-26-06536. The manuscript is
-[`Paper.tex`](../../Paper.tex), based on the November 11 reviewer-evidence
-commit `8aee95e4c98a3fe77da9fa40aa7c25d149a7be76`.
+These tables support the GravNet and event-preserving detector benchmarks in
+the [paper](../../Paper.pdf). The CSV files are in [data/](data/).
 
 | Aggregate input | Source and measurement |
 | --- | --- |
@@ -117,14 +116,17 @@ equal-trace, segmentation, and detector-prefix controls use one input
 unless specified. For sampled audits, each query is checked against all
 eligible candidates using direct FP64 coordinate subtraction.
 
-From the manuscript repository root, regenerate the five vector figures
-and the four appendix tables with Python and Matplotlib 3.11.2.
+## Regenerate figures and tables
+
+From the repository root, run the following with Python and Matplotlib 3.11.2.
 
 ```sh
-python submission/array-revision-2026-11-28/make_figures.py
+python reproducibility/benchmarks/make_figures.py
 tectonic Paper.tex
 ```
 
-Raw event payloads and captured coordinate tensors are held separately.
-Access to the benchmark harness, original reviewer reports, and reviewer
-attachment remains an author-review item.
+The script writes five vector figures to [media/benchmarks/](../../media/benchmarks/)
+and four LaTeX tables to this directory. The covariance-control figure is supplied
+as a PDF alongside them. Its underlying seed-level comparisons are in the
+[validation data](../validation/paired-exact-comparisons.csv). For the historical
+figures and access to raw inputs, see the [reproducibility guide](../../REPRODUCIBILITY.md).

@@ -2,18 +2,25 @@
 
 ## Release Identity
 
-Check out `pca-fgc-paper-v1.3.4` in every repository. These tags identify the
-exact library, benchmark, plotting, and CLOVER-fork revisions used for the
-historical headline experiments. The current manuscript also incorporates
-the September/October editorial revisions and the November 11 supplementary
-reviewer study; the tag retains the earlier manuscript. Historical figure
-artifacts remain unchanged. New supplementary measurements have separate
-plan/harness identities and are not covered by the old experimental tags.
+The historical library, performance harness, plotting code, manuscript, and
+CLOVER fork are pinned by the `pca-fgc-paper-v1.3.4` tags. For the manuscript
+in this checkout, use [Paper.tex](Paper.tex) and [Paper.pdf](Paper.pdf).
+The later experiments use the source pins recorded with their results.
 
-## Supplementary Reviewer Evidence
+## GravNet and detector benchmarks
 
-The author-review packet under `submission/reviewer-evidence-2026-11-11/`
-records the new source plans and aggregate comparison/uncertainty tables.
+The [benchmark directory](reproducibility/benchmarks/README.md) contains the
+aggregate CSVs and a Python command that regenerates five figures and four
+appendix tables. The supplied figures and tables suffice to compile the paper.
+
+## Supplementary validation
+
+The [validation directory](reproducibility/validation/README.md) preserves the
+November 11 controls and their original source archive. To verify the validation
+artifacts, run `shasum -a 256 -c CHECKSUMS.sha256` inside that directory.
+The [original manifest](https://github.com/AgarwalAarush/fastgraph-paper/blob/8aee95e4c98a3fe77da9fa40aa7c25d149a7be76/submission/reviewer-evidence-2026-11-11/CHECKSUMS.sha256)
+also records the manuscript and PDF from that snapshot.
+
 The original campaigns used frozen harnesses `8265bfd` and `b0ba36f`;
 the separate matched-case FAISS repair uses `b72fa54`, which also adds the
 seed-uncertainty analysis and CPU regression tests. All use the same pinned
@@ -28,13 +35,6 @@ on paired seed log-speedups, not the timing repetitions as independent
 datasets. One-input controls have no across-input CI. See the packet's
 `UNCERTAINTY.md` for assumptions and scope.
 
-## Regenerate the Array revision figures
-
-The [Array evidence packet](submission/array-revision-2026-11-28/README.md)
-contains the aggregate figure and table inputs and the plotting script.
-Regeneration of these figures uses Python and Matplotlib. Repeating the
-underlying benchmarks requires the input data and pinned benchmark harness.
-
 ## Regenerate the historical figures with repository access
 
 1. With approved access, clone `fgc-performance` and enter `reproduction/`.
@@ -44,12 +44,12 @@ underlying benchmarks requires the input data and pinned benchmark harness.
 4. Compare or copy the generated figures into this repository's `media/`, then
    build `Paper.tex` with `latexmk`.
 
-This path does not require access to restricted CMS data.
+Regenerating these figures requires only the saved results and plotting code.
 
 ## Re-run The HGCAL Campaign
 
-Approved collaborators set `SHAREDDATA_DIR` to the CMS-restricted recHit
-artifact, then run `prepare_matched_input_queues.sh` and
+Collaborators with access set `SHAREDDATA_DIR` to the separately held recHit
+input directory, then run `prepare_matched_input_queues.sh` and
 `submit_matched_input_campaign.sh` from `fgc-performance/reproduction/scripts/`.
 The campaign is serialized at `--gres=mps:100`, uses the same preloaded
 GPU-resident input for every backend, and writes into a fresh `run/` directory.
@@ -60,12 +60,15 @@ GPU-resident input for every backend, and writes into a fresh `run/` directory.
 benchmark generators. These examples need companion-repository access and
 run without CMS data.
 
-## Scope And Data Policy
+## Source data and access
 
-The FastGraph implementation and manuscript source are in the public
-library and paper repositories. The historical plotting inputs,
-configuration, and benchmark code are in the access-controlled performance
-repository. The corresponding author is the contact for access requests.
-The Array reviewer-access package is pending. The checked-in figures can
-be rendered using the manuscript source and its figure files.
-`clover-knn` is a pinned third-party comparison fork, not a FastGraph product.
+The historical harness, result CSVs, and plotting code are in the private
+`AgarwalAarush/fgc-performance` repository. Repeating the detector benchmarks
+also requires the converted recHit matrix. The authors retain that matrix and
+the learned-coordinate tensors captured from GravNet. Contact the corresponding
+author about access to the harness and these derived inputs.
+
+The upstream [feature schema](https://github.com/shahrukhqasim/HGCalML/blob/05ec54ac41610904f66fb72f3d820f2636249400/modules/datastructures/TrainData_NanoML.py)
+and [trained weights](https://github.com/shahrukhqasim/hgcal_toy_training/blob/c61cef733a7ac499e9a3bf04bc1b1178cb025d79/weights/pu_noise_best.pt)
+identify the detector columns and the GravNet checkpoint. The model evaluation
+uses a separate [pileup scan](https://cernbox.cern.ch/files/link/public/tdqy98YH6wKKTS1).

@@ -8,7 +8,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import NullLocator
 
 packet = Path(__file__).resolve().parent
-figures = packet.parents[1] / "media" / "array-2026-11"
+figures = packet.parents[1] / "media" / "benchmarks"
 names = {
     "fgc_pca": "FastGraph",
     "cuvs_bf": "cuVS brute force",
