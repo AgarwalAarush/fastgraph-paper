@@ -1349,17 +1349,27 @@ measurements may also miss transient peaks.
 \begin{samepage}
 \section{Conclusion}
 
-FastGraph prunes repeated GPU neighbor searches with a low-dimensional
-PCA index and computes candidate distances in the original coordinates.
-On the evaluated GravNet checkpoint it had the lowest median forward latency
-among the tested libraries at all five pileup levels, $9.8\times$ faster than
-cuVS brute force and $16.2\times$ faster than FAISS at pileup 200. Its advantage
-depends on the input. In controlled benchmarks it weakens as variance spreads
-beyond the indexed dimensions. On standardized detector features at $d{=}8$ and
-$d{=}10$, at matched measured recall, cuVS and FAISS were faster at one and four
-events by up to about $5\times$, while FastGraph led cuVS at sixteen events under
-the tested batching protocol. On three-dimensional detector features, CLOVER was
-substantially faster.
+FastGraph demonstrates how PCA-subspace pruning can accelerate repeated
+$k$-nearest-neighbor graph construction on GPUs in low-dimensional spaces.
+The method adapts a low-dimensional grid to the principal directions of
+the search coordinates. Projected-distance lower bounds allow the search
+to skip bins, while candidates are ranked by distances in the original
+coordinates, preserving exactness in real arithmetic. GravNet illustrates
+the benefit within a complete model that rebuilds its graph at each layer.
+On the evaluated four-layer checkpoint, FastGraph achieved the lowest
+median time for a full forward pass among the tested libraries at all five
+pileup levels, with speedups of $9.8\times$ over cuVS brute force and
+$16.2\times$ over FAISS FlatL2 at pileup 200.
+
+The broader finding is that dimension alone does not determine the
+effectiveness of the index. When the indexed directions capture most of
+the variation, the projected bounds can rule out more candidate bins
+before distances in the original space need to be evaluated. The
+controlled experiments showed this dependence: at fixed dimension,
+FastGraph's advantage over cuVS weakened as variance spread beyond the
+indexed subspace. Together, these findings support PCA-subspace pruning
+as a practical building block for graph layers that repeatedly reconstruct
+neighborhoods in low-dimensional learned spaces with concentrated variance.
 
 \end{samepage}
 
