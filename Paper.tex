@@ -538,7 +538,7 @@ shell enumerator operates in the projected space, while the distance kernel
 ranks candidates in the original space. After the search, the sorting
 permutation maps neighbor indices and query rows back to their original order.
 
-\begin{algorithm}[!htbp]
+\begin{algorithm}[H]
 \small
 \DontPrintSemicolon
 \KwIn{\texttt{coords}[$N$][$d$] (original-space $X$ in bin-sorted order), \texttt{binIdx}[$N$] (projected-space bins), \texttt{binOffsets}[$N$][$k{+}1$], \texttt{binBounds}[$B{+}1$], \texttt{binCounts}[$k$], scalar bin width $w$, and parameters $N, K, d, k, B$, where $B$ is the total number of allocated bins}
@@ -574,7 +574,6 @@ permutation maps neighbor indices and query rows back to their original order.
 \caption{\textbf{PCA-Subspace Binned-Select-kNN}: bins live in projected $y$-space; distances are computed using all $d$ original coordinates in $x$-space. Slot 0 is the query point itself, matching the FastGraph tensor convention; downstream message-passing code may drop or ignore this self edge.}
 \label{alg:knn}
 \end{algorithm}
-\FloatBarrier
 
 \subsection{Complexity}
 
@@ -624,7 +623,7 @@ The PCA entry point is an eager-mode Python wrapper around the scripted
 axis-aligned primitive and the custom CUDA operation. A minimal usage
 example is:
 
-\begin{lstlisting}[language=Python, caption={Minimal eager-mode FastGraph usage.}]
+\begin{lstlisting}[float=htbp,language=Python, caption={Minimal eager-mode FastGraph usage.}]
 from fastgraphcompute import binned_select_knn_pca
 from fastgraphcompute.gnn_ops import GravNetOp
 
