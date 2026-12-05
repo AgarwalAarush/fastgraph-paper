@@ -193,19 +193,21 @@
 
 \begin{abstract}
 Dynamic graph neural networks repeatedly construct $k$-nearest-neighbor
-graphs in learned latent spaces, making GPU-accelerated graph construction
-an important operation in scientific point-cloud workloads. We present
-\textbf{FastGraph}, a GPU algorithm for the repeated, low-dimensional
-searches in GravNet-style layers, with a differentiable PyTorch
-integration. FastGraph bins points in a principal
-component analysis (PCA) subspace and uses projected distance bounds to
-prune bins, while computing candidate distances in the original
-coordinates to preserve exactness in real arithmetic. On a four-layer
-GravNet calorimeter-reconstruction model with $K{=}40$, FastGraph had the lowest median
-forward-pass latency among the tested GPU libraries at all five pileup levels (40--200). At pileup 200 it was
-$9.8\times$ faster than cuVS brute force and $16.2\times$ faster than
-FAISS FlatL2, and its advantage over both grew steadily with pileup from
-$4.9\times$ and $11.9\times$ at pileup 40.
+graphs as their learned representations evolve, making graph construction a
+significant computational cost for large point-cloud workloads. We present
+FastGraph, a GPU algorithm for repeated neighbor searches in low-dimensional
+spaces, with a differentiable PyTorch integration. FastGraph uses principal
+component analysis (PCA) to orient a spatial grid, allowing projected
+distance bounds to prune bins while distances in the original coordinates
+preserve exactness in real arithmetic. In a four-layer graph neural network
+for calorimeter reconstruction, FastGraph achieved the lowest median
+forward-pass latency among the tested GPU libraries across all five pileup
+levels, reaching speedups of $9.8\times$ over cuVS brute force and
+$16.2\times$ over FAISS FlatL2 at the highest pileup level. Controlled
+synthetic experiments further demonstrate the importance of input geometry:
+on one million eight-dimensional points, FastGraph was $22.2\times$ faster
+than cuVS brute force when the leading three principal components captured
+99\% of the variance, but slightly slower on isotropic data.
 \end{abstract}
 
 \begin{keyword}
